@@ -1,0 +1,6 @@
+{
+  "name": "Calculator",
+  "description": "Clean dark matte calculator with decimal arithmetic, history, haptic feedback, and advanced preferences.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

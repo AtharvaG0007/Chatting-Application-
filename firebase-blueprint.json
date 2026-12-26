@@ -1,0 +1,355 @@
+{
+  "entities": {
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Discoverable public profile for a Nova Chat user without PII.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "username": { "type": "string", "description": "Unique lowercase handle (3-30 chars)." },
+        "displayName": { "type": "string", "description": "User display name (1-60 chars)." },
+        "bio": { "type": "string", "description": "Optional user bio (0-200 chars)." },
+        "avatarGradient": { "type": "string", "description": "Named warm mocha gradient key." },
+        "avatarData": { "type": "string", "description": "Optional compressed avatar image data URI (<= 90KB)." },
+        "avatarConfig": { "type": "string", "description": "Optional compact Snapchat-style avatar recipe (<= 160 chars)." },
+        "online": { "type": "boolean", "description": "User presence indicator (evaluated with lastHeartbeatAt lease)." },
+        "discoverable": { "type": "boolean", "description": "Whether user appears in New Chat search." },
+        "lastHeartbeatAt": { "type": "string", "format": "date-time", "description": "Server timestamp of latest foreground heartbeat lease." },
+        "activeSessionId": { "type": "string", "description": "Optional active foreground device session ID (0-64 chars)." },
+        "lastSeenAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last activity." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of profile creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["userId", "username", "displayName", "avatarGradient", "online", "discoverable", "lastSeenAt", "createdAt", "updatedAt"]
+    },
+    "PrivateUser": {
+      "title": "PrivateUser",
+      "description": "Owner-only private user account metadata and global settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID." },
+        "email": { "type": "string", "description": "Private Google account email." },
+        "notificationsEnabled": { "type": "boolean", "description": "Master notification toggle." },
+        "readReceiptsEnabled": { "type": "boolean", "description": "Whether read receipts are shared." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of update." }
+      },
+      "required": ["userId", "notificationsEnabled", "readReceiptsEnabled", "createdAt", "updatedAt"]
+    },
+    "ChatPref": {
+      "title": "ChatPref",
+      "description": "Per-user, per-conversation preferences including pin, mute, archive, work label, picture/custom wallpaper, dimming, per-chat theme, and media visibility.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string", "description": "Referenced conversation ID." },
+        "pinned": { "type": "boolean", "description": "Pinned to Favorites." },
+        "muted": { "type": "boolean", "description": "Notifications muted for this chat." },
+        "archived": { "type": "boolean", "description": "Archived from main list." },
+        "workLabel": { "type": "boolean", "description": "Tagged under Work filter." },
+        "wallpaperType": { "type": "string", "enum": ["default", "color", "preset", "picture", "image"], "description": "Per-chat wallpaper mode." },
+        "wallpaperValue": { "type": "string", "description": "Wallpaper color hex, preset key, picture key, or local image URI." },
+        "wallpaperDim": { "type": "number", "description": "Background dimming opacity (0.0 to 0.9)." },
+        "chatTheme": { "type": "string", "description": "Optional per-chat accent theme key override." },
+        "mediaVisible": { "type": "boolean", "description": "Show media in gallery." },
+        "unreadCount": { "type": "integer", "description": "Unread message count for this user." },
+        "lastReadAt": { "type": "string", "format": "date-time", "description": "Last read server timestamp." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of update." }
+      },
+      "required": ["conversationId", "pinned", "muted", "archived", "workLabel", "wallpaperType", "mediaVisible", "unreadCount", "createdAt", "updatedAt"]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "User-saved message bookmark.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string", "description": "Conversation ID." },
+        "messageId": { "type": "string", "description": "Bookmarked message ID." },
+        "senderName": { "type": "string", "description": "Sender display name." },
+        "previewText": { "type": "string", "description": "Short message snippet." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["conversationId", "messageId", "senderName", "previewText", "createdAt"]
+    },
+    "BlockedUser": {
+      "title": "BlockedUser",
+      "description": "Blocked user record owned by blocker.",
+      "type": "object",
+      "properties": {
+        "blockedUid": { "type": "string", "description": "UID of blocked user." },
+        "blockedName": { "type": "string", "description": "Display name at block time." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["blockedUid", "blockedName", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "1:1 friend request with deterministic ID between two users.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "description": "Sender UID." },
+        "senderName": { "type": "string", "description": "Sender display name." },
+        "senderUsername": { "type": "string", "description": "Sender username." },
+        "senderGradient": { "type": "string", "description": "Sender avatar gradient key." },
+        "receiverId": { "type": "string", "description": "Receiver UID." },
+        "receiverName": { "type": "string", "description": "Receiver display name." },
+        "receiverUsername": { "type": "string", "description": "Receiver username." },
+        "receiverGradient": { "type": "string", "description": "Receiver avatar gradient key." },
+        "participantUids": { "type": "array", "description": "Two participant UIDs [senderId, receiverId]." },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"], "description": "Friend request state." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["senderId", "senderName", "senderUsername", "senderGradient", "receiverId", "receiverName", "receiverUsername", "receiverGradient", "participantUids", "status", "createdAt", "updatedAt"]
+    },
+    "MessageRequest": {
+      "title": "MessageRequest",
+      "description": "1:1 message request gating new direct conversations until accepted, with block enforcement and decline cooldown.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "description": "Deterministic ID mr_{sortedUidA}_{sortedUidB}." },
+        "senderId": { "type": "string", "description": "Sender UID." },
+        "senderName": { "type": "string", "description": "Sender display name." },
+        "senderUsername": { "type": "string", "description": "Sender username." },
+        "senderGradient": { "type": "string", "description": "Sender avatar gradient key." },
+        "receiverId": { "type": "string", "description": "Receiver UID." },
+        "receiverName": { "type": "string", "description": "Receiver display name." },
+        "receiverUsername": { "type": "string", "description": "Receiver username." },
+        "receiverGradient": { "type": "string", "description": "Receiver avatar gradient key." },
+        "participantUids": { "type": "array", "description": "Two participant UIDs [senderId, receiverId]." },
+        "introMessage": { "type": "string", "description": "Short introductory message (1-300 chars) stored outside messages." },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"], "description": "Message request state." },
+        "cooldownUntil": { "type": "string", "format": "date-time", "description": "Optional cooldown timestamp set on decline." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["requestId", "senderId", "senderName", "senderUsername", "senderGradient", "receiverId", "receiverName", "receiverUsername", "receiverGradient", "participantUids", "introMessage", "status", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Direct 1:1 or multi-member group conversation.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["direct", "group"], "description": "Conversation kind." },
+        "title": { "type": "string", "description": "Group title or fallback name." },
+        "description": { "type": "string", "description": "Optional group description." },
+        "avatarGradient": { "type": "string", "description": "Avatar gradient key." },
+        "avatarData": { "type": "string", "description": "Optional compressed group avatar data URI." },
+        "createdBy": { "type": "string", "description": "Creator UID." },
+        "memberUids": { "type": "array", "description": "Bounded member UID list (1-50)." },
+        "adminUids": { "type": "array", "description": "Bounded admin UID list (1-50)." },
+        "memberNames": { "type": "object", "description": "Map of UID to display name." },
+        "lastMessageText": { "type": "string", "description": "Latest message preview." },
+        "lastMessageSenderId": { "type": "string", "description": "Latest message sender UID." },
+        "lastMessageSenderName": { "type": "string", "description": "Latest message sender name." },
+        "lastMessageAt": { "type": "string", "format": "date-time", "description": "Latest message server timestamp." },
+        "messageCount": { "type": "integer", "description": "Total message count." },
+        "mediaCount": { "type": "integer", "description": "Total shared media count." },
+        "typingUid": { "type": "string", "description": "Currently typing member UID." },
+        "typingName": { "type": "string", "description": "Currently typing member name." },
+        "typingUpdatedAt": { "type": "string", "format": "date-time", "description": "Typing heartbeat timestamp." },
+        "pinnedMessageText": { "type": "string", "description": "Pinned banner text inside conversation." },
+        "disappearingHours": { "type": "integer", "description": "Disappearing timer in hours (0, 24, 168)." },
+        "requestId": { "type": "string", "description": "Accepted message_requests or friend_requests ID authorizing new 1:1 DMs." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["type", "title", "avatarGradient", "createdBy", "memberUids", "adminUids", "lastMessageText", "lastMessageAt", "messageCount", "mediaCount", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Persisted message within a conversation with denormalized memberUids.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string", "description": "Parent conversation ID." },
+        "senderId": { "type": "string", "description": "Sender UID." },
+        "senderName": { "type": "string", "description": "Sender display name." },
+        "senderGradient": { "type": "string", "description": "Sender avatar gradient key." },
+        "clientMessageId": { "type": "string", "description": "Client-generated idempotency ID." },
+        "memberUids": { "type": "array", "description": "Denormalized member UIDs for fast access control." },
+        "body": { "type": "string", "description": "Message text body (<= 4000 chars)." },
+        "messageType": { "type": "string", "enum": ["text", "image", "photo_stack", "file", "system", "view_once", "sticker", "voice"], "description": "Message payload kind." },
+        "mediaItems": { "type": "array", "description": "Compressed image/audio data URIs (0-6 items)." },
+        "fileName": { "type": "string", "description": "Attached file name if applicable." },
+        "replyToId": { "type": "string", "description": "Replied message ID." },
+        "replyToSender": { "type": "string", "description": "Replied message sender name." },
+        "replyToPreview": { "type": "string", "description": "Replied message preview snippet." },
+        "mentions": { "type": "array", "description": "Mentioned usernames or UIDs." },
+        "reactions": { "type": "object", "description": "Legacy read-only map of emoji to list of reacting UIDs." },
+        "reactionByUid": { "type": "object", "description": "Strictly self-authorized map of UID to chosen emoji." },
+        "readByUids": { "type": "array", "description": "UIDs who have read this message." },
+        "deliveredToUids": { "type": "array", "description": "UIDs who received this message." },
+        "viewOnceOpened": { "type": "boolean", "description": "Whether a view-once photo snap has been opened." },
+        "viewOnceOpenedBy": { "type": "string", "description": "UID of receiver who opened the view-once snap." },
+        "voiceDurationSec": { "type": "integer", "description": "Voice note duration in seconds (0-300)." },
+        "edited": { "type": "boolean", "description": "Whether message text was edited." },
+        "deleted": { "type": "boolean", "description": "Whether message was soft-deleted." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["conversationId", "senderId", "senderName", "senderGradient", "clientMessageId", "memberUids", "body", "messageType", "readByUids", "deliveredToUids", "edited", "deleted", "createdAt", "updatedAt"]
+    },
+    "StatusUpdate": {
+      "title": "StatusUpdate",
+      "description": "24-hour text or photo status update visible only to chosen audience.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "description": "Author UID." },
+        "authorName": { "type": "string", "description": "Author display name." },
+        "authorGradient": { "type": "string", "description": "Author avatar gradient." },
+        "body": { "type": "string", "description": "Status text (0-500 chars)." },
+        "imageData": { "type": "string", "description": "Optional compressed photo data URI." },
+        "backgroundStyle": { "type": "string", "description": "Named dark mocha backdrop style." },
+        "audienceUids": { "type": "array", "description": "Allowed viewer UIDs including author." },
+        "viewedByUids": { "type": "array", "description": "UIDs who have viewed this update." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "expiresAt": { "type": "string", "format": "date-time", "description": "Expiry timestamp (+24h)." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["authorId", "authorName", "authorGradient", "body", "backgroundStyle", "audienceUids", "viewedByUids", "createdAt", "expiresAt", "updatedAt"]
+    },
+    "ModerationReport": {
+      "title": "ModerationReport",
+      "description": "User or message abuse report submitted by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "description": "Reporting user UID." },
+        "targetType": { "type": "string", "enum": ["user", "message", "group"], "description": "Reported entity kind." },
+        "targetId": { "type": "string", "description": "Reported entity ID." },
+        "reason": { "type": "string", "description": "User-provided reason." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["reporterId", "targetType", "targetId", "reason", "createdAt"]
+    },
+    "GameMatch": {
+      "title": "GameMatch",
+      "description": "Real-time 2-player game session shared strictly between host and guest.",
+      "type": "object",
+      "properties": {
+        "gameType": { "type": "string", "enum": ["tug_of_war", "avatar_throw", "chess", "checkers", "connect_four", "tic_tac_toe", "rps", "reaction_duel", "memory_match", "penalty_shootout"] },
+        "status": { "type": "string", "enum": ["invited", "active", "finished", "declined"] },
+        "hostUid": { "type": "string" },
+        "guestUid": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "hostName": { "type": "string" },
+        "guestName": { "type": "string" },
+        "hostAvatarConfig": { "type": "string" },
+        "guestAvatarConfig": { "type": "string" },
+        "hostGradient": { "type": "string" },
+        "guestGradient": { "type": "string" },
+        "currentTurnUid": { "type": "string" },
+        "winnerUid": { "type": "string" },
+        "round": { "type": "integer" },
+        "hostScore": { "type": "integer" },
+        "guestScore": { "type": "integer" },
+        "stateJson": { "type": "string" },
+        "revision": { "type": "integer", "description": "Monotonic server-side revision counter for conflict-safe sync." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["gameType", "status", "hostUid", "guestUid", "participantUids", "hostName", "guestName", "currentTurnUid", "winnerUid", "round", "hostScore", "guestScore", "stateJson", "createdAt", "updatedAt"]
+    },
+    "PresenceSession": {
+      "title": "PresenceSession",
+      "description": "Independent per-device foreground session lease for accurate multi-device presence.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "description": "Unique device session identifier." },
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "active": { "type": "boolean", "description": "Whether this device session is currently active." },
+        "platform": { "type": "string", "enum": ["android"] },
+        "lastHeartbeatAt": { "type": "string", "format": "date-time", "description": "Server timestamp (request.time)." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (request.time)." }
+      },
+      "required": ["sessionId", "userId", "active", "platform", "lastHeartbeatAt", "updatedAt"]
+    },
+    "MessageReceipt": {
+      "title": "MessageReceipt",
+      "description": "Immutable per-user receipt record for delivery, read, and view-once open attribution.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "deliveredAt": { "type": "string", "format": "date-time" },
+        "readAt": { "type": "string", "format": "date-time" },
+        "viewOnceOpenedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "updatedAt"]
+    },
+    "TypingStatus": {
+      "title": "TypingStatus",
+      "description": "Per-participant real-time typing presence inside a direct or group conversation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated typing member UID (matches document ID)." },
+        "displayName": { "type": "string", "description": "Display name for accessibility labels." },
+        "avatarConfig": { "type": "string", "description": "Optional compact Avatar Studio recipe." },
+        "isTyping": { "type": "boolean", "description": "Whether the participant is currently typing." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp for staleness filtering." }
+      },
+      "required": ["userId", "displayName", "isTyping", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/public_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Discoverable non-PII user profiles."
+    },
+    "/public_profiles/{userId}/presence_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PresenceSession" },
+      "description": "Owner-isolated multi-device foreground session leases."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/PrivateUser" },
+      "description": "Private owner-only user profile and settings."
+    },
+    "/users/{userId}/chat_prefs/{conversationId}": {
+      "schema": { "$ref": "#/entities/ChatPref" },
+      "description": "Per-user per-conversation preferences, themes, and wallpapers."
+    },
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/Bookmark" },
+      "description": "Per-user bookmarked messages."
+    },
+    "/users/{userId}/blocked/{blockedUid}": {
+      "schema": { "$ref": "#/entities/BlockedUser" },
+      "description": "Per-user blocked contacts."
+    },
+    "/friend_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "1:1 friend requests with participant isolation."
+    },
+    "/message_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/MessageRequest" },
+      "description": "1:1 message requests authorizing new direct conversations with block and cooldown enforcement."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Direct and group conversations."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Persisted messages within a conversation."
+    },
+    "/conversations/{conversationId}/messages/{messageId}/receipts/{userId}": {
+      "schema": { "$ref": "#/entities/MessageReceipt" },
+      "description": "Immutable per-user delivery, read, and view-once receipts."
+    },
+    "/conversations/{conversationId}/typing/{userId}": {
+      "schema": { "$ref": "#/entities/TypingStatus" },
+      "description": "Participant-isolated real-time typing state supporting simultaneous group typers."
+    },
+    "/status_updates/{updateId}": {
+      "schema": { "$ref": "#/entities/StatusUpdate" },
+      "description": "24-hour status updates with audience isolation."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ModerationReport" },
+      "description": "Moderation reports."
+    },
+    "/games/{gameId}": {
+      "schema": { "$ref": "#/entities/GameMatch" },
+      "description": "Real-time 2-player games with strict participant isolation."
+    }
+  }
+}

@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">Calculator</string>
+    <string name="intro_headline">Talk freely.\nStay close.</string>
+    <string name="intro_subtitle">Private chats, shared moments and groups that feel like home.</string>
+    <string name="action_get_started">Get started</string>
+    <string name="action_already_have_account">I already have an account</string>
+    <string name="login_title">Welcome back</string>
+    <string name="login_subtitle">Log in to pick up your conversations.</string>
+    <string name="register_title">Create account</string>
+    <string name="register_subtitle">Join in a minute. Your chats stay yours.</string>
+    <string name="terms_agreement">I agree to the Terms and Privacy Policy</string>
+    <string name="chats_title">Chats</string>
+    <string name="calls_title">Calls</string>
+    <string name="updates_title">Updates</string>
+    <string name="profile_title">Profile</string>
+    <string name="type_here_placeholder">Type here</string>
+</resources>
