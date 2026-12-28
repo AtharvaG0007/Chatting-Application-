@@ -26,6 +26,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
@@ -41,14 +42,18 @@ class ChatRepository(
         auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
 
-    fun observeConversations(userId: String): Flow<List<Conversation>> =
-        db.collection("conversations")
-            .whereArrayContains("memberUids", userId)
-            .limit(CONVERSATIONS_LIMIT.toLong())
-            .snapshots()
-            .map { snap ->
-                snap.toObjects(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .sortedByDescending { it.lastMessageAt ?: it.createdAt ?: Timestamp(0, 0) }
+    /**
+     * Shares a single per-UID Firestore `conversations` listener with `DiscreetNotificationWatcher`
+     * and orders server-side by `lastMessageAt DESC` using the deployed composite index.
+     */
+    fun observeConversationPage(userId: String): Flow<ConversationPage> =
+        SharedUserStreams.observeConversationsPage(db, userId)
+            .transform { state ->
+                when (state) {
+                    SharedStreamState.Loading -> Unit
+                    is SharedStreamState.Data -> emit(state.value)
+                    is SharedStreamState.Error -> throw state.throwable
+                }
             }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -60,6 +65,49 @@ class ChatRepository(
                 }
                 throw error
             }
+
+    fun observeConversations(userId: String): Flow<List<Conversation>> =
+        observeConversationPage(userId).map { it.conversations }
+
+    /**
+     * Fetches the next page of older conversations strictly after [afterCursor] using
+     * Firestore cursor pagination (no re-downloading of the live top page).
+     */
+    suspend fun fetchOlderConversations(
+        userId: String,
+        afterCursor: DocumentSnapshot,
+        pageSize: Int = CONVERSATIONS_LIMIT
+    ): Result<ConversationPage> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (uid != userId) return Result.failure(IllegalStateException("Account mismatch"))
+        return try {
+            val snap = db.collection("conversations")
+                .whereArrayContains("memberUids", userId)
+                .orderBy("lastMessageAt", Query.Direction.DESCENDING)
+                .startAfter(afterCursor)
+                .limit(pageSize.toLong())
+                .get()
+                .await()
+            val list = snap.toObjects(
+                Conversation::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedByDescending { it.lastMessageAt ?: it.createdAt ?: Timestamp(0, 0) }
+            Result.success(
+                ConversationPage(
+                    conversations = list,
+                    lastCursor = snap.documents.lastOrNull(),
+                    hasMore = snap.documents.size >= pageSize
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (auth.currentUser?.uid == userId) {
+                handleFirestoreError(e, OperationType.LIST, "conversations")
+            }
+            Result.failure(e)
+        }
+    }
 
     fun observeConversation(conversationId: String, userId: String): Flow<Conversation?> =
         db.collection("conversations").document(conversationId)
@@ -80,13 +128,18 @@ class ChatRepository(
                 throw error
             }
 
+    /**
+     * Shares a single per-UID incremental `chat_prefs` listener across the notification
+     * watcher, ChatsViewModel, and every open ChatRoomViewModel.
+     */
     fun observeChatPrefs(userId: String): Flow<Map<String, ChatPref>> =
-        db.collection("users").document(userId).collection("chat_prefs")
-            .limit(CHAT_PREFS_LIMIT.toLong())
-            .snapshots()
-            .map { snap ->
-                snap.toObjects(ChatPref::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .associateBy { it.conversationId.ifBlank { it.id } }
+        SharedUserStreams.observeChatPrefs(db, userId)
+            .transform { state ->
+                when (state) {
+                    SharedStreamState.Loading -> Unit
+                    is SharedStreamState.Data -> emit(state.value)
+                    is SharedStreamState.Error -> throw state.throwable
+                }
             }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -205,13 +258,17 @@ class ChatRepository(
     fun observeMessages(conversationId: String, userId: String): Flow<List<ChatMessage>> =
         observeMessagesWithMetadata(conversationId, userId).map { it.messages }
 
+    /**
+     * Shares a single per-UID `bookmarks` listener across ChatsViewModel and open rooms.
+     */
     fun observeBookmarks(userId: String): Flow<List<BookmarkItem>> =
-        db.collection("users").document(userId).collection("bookmarks")
-            .limit(BOOKMARKS_LIMIT.toLong())
-            .snapshots()
-            .map { snap ->
-                snap.toObjects(BookmarkItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+        SharedUserStreams.observeBookmarks(db, userId)
+            .transform { state ->
+                when (state) {
+                    SharedStreamState.Loading -> Unit
+                    is SharedStreamState.Data -> emit(state.value)
+                    is SharedStreamState.Error -> throw state.throwable
+                }
             }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -921,5 +978,27 @@ class ChatRepository(
         const val CONVERSATIONS_LIMIT = 60
         const val CHAT_PREFS_LIMIT = 120
         const val BOOKMARKS_LIMIT = 100
+
+        /**
+         * Pure merge/dedup helper combining live top-page conversations with paginated older
+         * conversations while keeping live snapshots authoritative and latest-activity ordered.
+         */
+        fun mergeConversationPages(
+            live: List<Conversation>,
+            older: List<Conversation>
+        ): List<Conversation> {
+            if (older.isEmpty()) return live
+            val merged = LinkedHashMap<String, Conversation>(older.size + live.size)
+            older.forEach { conv -> if (conv.id.isNotBlank()) merged[conv.id] = conv }
+            // Live snapshot wins on overlap so typing/lastMessage stay current.
+            live.forEach { conv -> if (conv.id.isNotBlank()) merged[conv.id] = conv }
+            return merged.values.sortedWith(
+                compareByDescending<Conversation> {
+                    (it.lastMessageAt ?: it.createdAt)?.seconds ?: 0L
+                }.thenByDescending {
+                    (it.lastMessageAt ?: it.createdAt)?.nanoseconds ?: 0
+                }.thenBy { it.id }
+            )
+        }
     }
 }

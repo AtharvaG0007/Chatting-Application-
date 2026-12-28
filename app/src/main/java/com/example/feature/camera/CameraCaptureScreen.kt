@@ -2,7 +2,6 @@ package com.example.feature.camera
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -67,9 +66,12 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -271,18 +273,27 @@ fun CameraCaptureScreen(
         val previewFile = capturedFile
         if (previewFile != null && previewFile.exists()) {
             // POST-CAPTURE SNAPCHAT / WHATSAPP CREATIVE EDITOR
-            val bmp = remember(previewFile.absolutePath) {
-                BitmapFactory.decodeFile(previewFile.absolutePath)?.asImageBitmap()
+            val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+                initialValue = null,
+                key1 = previewFile.absolutePath
+            ) {
+                value = withContext(Dispatchers.IO) {
+                    ImageCompressionHelper.decodeFileToBitmapDownsampled(
+                        filePath = previewFile.absolutePath,
+                        maxDimPx = 1440
+                    )?.asImageBitmap()
+                }
             }
             var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
 
+            val previewBmp = bmp
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black)
                     .imePadding()
             ) {
-                if (bmp != null) {
+                if (previewBmp != null) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -328,7 +339,7 @@ fun CameraCaptureScreen(
                             }
                     ) {
                         Image(
-                            bitmap = bmp,
+                            bitmap = previewBmp,
                             contentDescription = "Captured photo preview",
                             contentScale = ContentScale.Crop,
                             colorFilter = if (selectedFilter == CameraFilter.Normal) {

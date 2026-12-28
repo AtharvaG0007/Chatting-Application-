@@ -21,9 +21,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -90,6 +92,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -632,6 +635,7 @@ fun ChatRoomScreen(
                             var prevSnapshot by remember(convKey) { mutableStateOf<MessageScrollSnapshot?>(null) }
                             var newMessagesWhileScrolledUp by remember(convKey) { mutableIntStateOf(0) }
                             var pendingPrependAnchor by remember(convKey) { mutableStateOf<Pair<String, Int>?>(null) }
+                            var wasLoadingOlder by remember(convKey) { mutableStateOf(false) }
 
                             val isNearBottom by remember {
                                 derivedStateOf {
@@ -639,6 +643,37 @@ fun ChatRoomScreen(
                                     val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
                                     ChatScrollLogic.isNearBottom(lastVisible, info.totalItemsCount)
                                 }
+                            }
+
+                            val imeBottomPx = WindowInsets.ime.getBottom(LocalDensity.current)
+                            var prevImeBottomPx by remember(convKey) { mutableIntStateOf(0) }
+                            LaunchedEffect(imeBottomPx) {
+                                if (
+                                    ChatScrollLogic.shouldAnchorOnImeOpen(
+                                        previousImeBottomPx = prevImeBottomPx,
+                                        currentImeBottomPx = imeBottomPx,
+                                        hasInitialPositioned = hasInitialPositioned,
+                                        isNearBottom = isNearBottom,
+                                        isSearchActive = searchQuery.isNotBlank(),
+                                        totalListItems = totalListItems
+                                    )
+                                ) {
+                                    listState.scrollToItem((totalListItems - 1).coerceAtLeast(0))
+                                }
+                                prevImeBottomPx = imeBottomPx
+                            }
+
+                            LaunchedEffect(data.loadingOlderMessages) {
+                                if (
+                                    ChatScrollLogic.shouldClearPendingPrepend(
+                                        wasLoading = wasLoadingOlder,
+                                        isLoading = data.loadingOlderMessages,
+                                        hasPendingAnchor = pendingPrependAnchor != null
+                                    )
+                                ) {
+                                    pendingPrependAnchor = null
+                                }
+                                wasLoadingOlder = data.loadingOlderMessages
                             }
 
                             LaunchedEffect(isNearBottom) {
@@ -1041,7 +1076,7 @@ fun ChatRoomScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         pendingMedia.forEachIndexed { idx, dataUri ->
-                            val bmp = rememberDecodedDataUri(dataUri)
+                            val bmp = rememberDecodedDataUri(dataUri, maxDimPx = 192)
                             Box(
                                 modifier = Modifier
                                     .size(68.dp)
@@ -1554,7 +1589,7 @@ fun ChatRoomScreen(
 
         // Full-Screen Ephemeral View-Once Viewer Dialog
         viewingViewOnceMsg?.let { msg ->
-            val bmp = msg.mediaItems.firstOrNull()?.let { rememberDecodedDataUri(it) }
+            val bmp = msg.mediaItems.firstOrNull()?.let { rememberDecodedDataUri(it, maxDimPx = 1024) }
             Dialog(
                 onDismissRequest = { viewingViewOnceMsg = null },
                 properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1654,7 +1689,7 @@ fun ChatRoomScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items.forEach { dataUri ->
-                                val bmp = rememberDecodedDataUri(dataUri)
+                                val bmp = rememberDecodedDataUri(dataUri, maxDimPx = 1024)
                                 if (bmp != null) {
                                     Image(
                                         bitmap = bmp,

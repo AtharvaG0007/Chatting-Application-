@@ -1,7 +1,5 @@
 package com.example.feature.conversation
 
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -52,7 +50,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.SpanStyle
@@ -553,7 +550,7 @@ fun PhotoStackView(
         val yOffsets = listOf(4.dp, (-2).dp, 0.dp)
 
         previewItems.forEachIndexed { index, dataUri ->
-            val bmp = rememberDecodedDataUri(dataUri)
+            val bmp = rememberDecodedDataUri(dataUri, maxDimPx = 384)
             val slot = if (previewItems.size == 2) index + 1 else index
             Box(
                 modifier = Modifier
@@ -595,15 +592,22 @@ fun PhotoStackView(
 }
 
 @Composable
-fun rememberDecodedDataUri(dataUri: String): ImageBitmap? {
+fun rememberDecodedDataUri(
+    dataUri: String,
+    maxDimPx: Int = com.example.core.media.BitmapDataUriCache.DEFAULT_MAX_DIM_PX
+): ImageBitmap? {
     val state = androidx.compose.runtime.produceState(
-        initialValue = com.example.core.media.BitmapDataUriCache.getCachedOrNull(dataUri),
-        key1 = dataUri
+        initialValue = com.example.core.media.BitmapDataUriCache.getCachedOrNull(dataUri, maxDimPx),
+        key1 = dataUri,
+        key2 = maxDimPx
     ) {
-        value = com.example.core.media.BitmapDataUriCache.getOrDecodeAsync(dataUri)
+        value = com.example.core.media.BitmapDataUriCache.getOrDecodeAsync(dataUri, maxDimPx)
     }
     return state.value
 }
 
-fun decodeDataUri(dataUri: String): ImageBitmap? =
-    com.example.core.media.BitmapDataUriCache.getOrDecode(dataUri)
+fun decodeDataUri(
+    dataUri: String,
+    maxDimPx: Int = com.example.core.media.BitmapDataUriCache.DEFAULT_MAX_DIM_PX
+): ImageBitmap? =
+    com.example.core.media.BitmapDataUriCache.getOrDecode(dataUri, maxDimPx)

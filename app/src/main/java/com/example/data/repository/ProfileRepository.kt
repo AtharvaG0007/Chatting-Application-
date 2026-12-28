@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
@@ -192,13 +193,17 @@ class ProfileRepository(
         }
     }
 
+    /**
+     * Shares a single per-UID `public_profiles/{uid}` listener across ChatsViewModel and open rooms.
+     */
     fun observeMyProfile(userId: String): Flow<PublicProfile?> =
-        db.collection("public_profiles").document(userId)
-            .snapshots()
-            .map { snap ->
-                if (snap.exists()) {
-                    snap.toObject(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                } else null
+        SharedUserStreams.observeMyProfile(db, userId)
+            .transform { state ->
+                when (state) {
+                    SharedStreamState.Loading -> Unit
+                    is SharedStreamState.Data -> emit(state.value)
+                    is SharedStreamState.Error -> throw state.throwable
+                }
             }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -211,13 +216,17 @@ class ProfileRepository(
                 throw error
             }
 
+    /**
+     * Shares a single per-UID `users/{uid}` listener with DiscreetNotificationWatcher.
+     */
     fun observePrivateUser(userId: String): Flow<PrivateUser?> =
-        db.collection("users").document(userId)
-            .snapshots()
-            .map { snap ->
-                if (snap.exists()) {
-                    snap.toObject(PrivateUser::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                } else null
+        SharedUserStreams.observePrivateUser(db, userId)
+            .transform { state ->
+                when (state) {
+                    SharedStreamState.Loading -> Unit
+                    is SharedStreamState.Data -> emit(state.value)
+                    is SharedStreamState.Error -> throw state.throwable
+                }
             }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -250,6 +259,39 @@ class ProfileRepository(
                 }
                 throw error
             }
+
+    /**
+     * Demand-driven one-shot fetch of discoverable profiles used ONLY when the user opens
+     * New Chat / search or Add Member — avoids holding a permanent snapshot listener open.
+     */
+    suspend fun fetchDiscoverableProfilesOnce(
+        currentUserId: String,
+        limit: Int = DISCOVERABLE_PROFILES_LIMIT
+    ): Result<List<PublicProfile>> {
+        if (auth.currentUser?.uid != currentUserId) {
+            return Result.failure(IllegalStateException("Account not authenticated"))
+        }
+        return try {
+            val snap = db.collection("public_profiles")
+                .whereEqualTo("discoverable", true)
+                .limit(limit.toLong())
+                .get()
+                .await()
+            val profiles = snap.toObjects(
+                PublicProfile::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            ProfileCache.putAll(profiles.associateBy { it.userId.ifBlank { it.id } })
+            Result.success(profiles)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (auth.currentUser?.uid == currentUserId) {
+                handleFirestoreError(e, OperationType.LIST, "public_profiles")
+            }
+            Result.failure(e)
+        }
+    }
 
     /**
      * Targeted lookup for specific conversation member UIDs: serves warm hits from

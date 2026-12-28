@@ -17,20 +17,53 @@ import com.example.data.model.PrivateUser
 import com.example.data.model.PublicProfile
 import com.example.data.model.UiState
 import com.example.data.repository.ChatRepository
+import com.example.data.repository.ProfileCache
 import com.example.data.repository.ProfileRepository
 import com.example.feature.avatar.SnapAvatarConfig
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+/**
+ * Pure JVM-testable helper for demand-driven profile discovery cache TTL & filtering.
+ */
+object DiscoveryQueryHelper {
+    const val CACHE_TTL_MS = 60_000L
+    const val SEARCH_DEBOUNCE_MS = 300L
+
+    fun isCacheFresh(lastFetchedAtMs: Long, nowMs: Long = System.currentTimeMillis()): Boolean =
+        lastFetchedAtMs > 0L && (nowMs - lastFetchedAtMs) in 0L..CACHE_TTL_MS
+
+    fun filterProfiles(
+        profiles: List<PublicProfile>,
+        currentUserId: String,
+        blockedUids: Set<String>,
+        rawQuery: String
+    ): List<PublicProfile> {
+        val q = rawQuery.trim().removePrefix("@").lowercase()
+        return profiles.filter { profile ->
+            val uid = profile.userId.ifBlank { profile.id }
+            if (uid.isBlank() || uid == currentUserId || uid in blockedUids) return@filter false
+            q.isBlank() ||
+                profile.displayName.lowercase().contains(q) ||
+                profile.username.lowercase().contains(q)
+        }
+    }
+}
 
 data class ChatsUiSnapshot(
     val myProfile: PublicProfile? = null,
@@ -45,7 +78,10 @@ data class ChatsUiSnapshot(
     val lockedChatIds: Set<String> = emptySet(),
     val selectedFilter: ChatFilter = ChatFilter.All,
     val searchQuery: String = "",
-    val showArchived: Boolean = false
+    val showArchived: Boolean = false,
+    val hasMoreConversations: Boolean = false,
+    val loadingOlderConversations: Boolean = false,
+    val loadMoreConversationsError: String? = null
 )
 
 private data class SecondaryChatsState(
@@ -54,6 +90,13 @@ private data class SecondaryChatsState(
     val friendRequests: List<FriendRequest>,
     val messageRequests: List<MessageRequest>,
     val lockedChatIds: Set<String>
+)
+
+private data class ConversationPaginationState(
+    val older: List<Conversation>,
+    val hasMore: Boolean,
+    val loading: Boolean,
+    val error: String?
 )
 
 class ChatsViewModel(
@@ -68,6 +111,72 @@ class ChatsViewModel(
     private val _showArchived = MutableStateFlow(false)
     private val _actionMessage = MutableStateFlow<AppNotice?>(null)
     val actionMessage: StateFlow<AppNotice?> = _actionMessage.asStateFlow()
+
+    // Targeted participant profile cache (avoids listening to all discoverable users)
+    private val _participantProfiles = MutableStateFlow<Map<String, PublicProfile>>(emptyMap())
+    private var lastRequestedParticipantUids: Set<String> = emptySet()
+    private var participantFetchJob: Job? = null
+
+    // Conversation cursor pagination (beyond top 60 live page)
+    private val _olderConversations = MutableStateFlow<List<Conversation>>(emptyList())
+    private val _hasMoreConversations = MutableStateFlow(false)
+    private val _loadingOlderConversations = MutableStateFlow(false)
+    private val _loadMoreConversationsError = MutableStateFlow<String?>(null)
+    private var liveConvCursor: DocumentSnapshot? = null
+    private var olderConvCursor: DocumentSnapshot? = null
+    private var hasFetchedOlderConvOnce = false
+
+    // Demand-driven profile discovery (active ONLY while New Chat / Add Member is open)
+    private val _discoveryQuery = MutableStateFlow("")
+    val discoveryQuery: StateFlow<String> = _discoveryQuery.asStateFlow()
+    private val _rawDiscoveryState = MutableStateFlow<UiState<List<PublicProfile>>>(UiState.Success(emptyList()))
+    private var discoveryFetchJob: Job? = null
+    private var cachedDiscoverableProfiles: List<PublicProfile> = emptyList()
+    private var lastDiscoveryFetchedAtMs: Long = 0L
+    private var isDiscoveryOpen: Boolean = false
+
+    @OptIn(FlowPreview::class)
+    private val debouncedDiscoveryQuery: StateFlow<String> = _discoveryQuery
+        .debounce(DiscoveryQueryHelper.SEARCH_DEBOUNCE_MS)
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = ""
+        )
+
+    val discoveryState: StateFlow<UiState<List<PublicProfile>>> = combine(
+        _rawDiscoveryState,
+        debouncedDiscoveryQuery
+    ) { state, query ->
+        when (state) {
+            is UiState.Success -> {
+                val blocked = (uiState.value as? UiState.Success)?.data?.blockedUsers
+                    ?.map { it.blockedUid }?.toSet().orEmpty()
+                UiState.Success(
+                    DiscoveryQueryHelper.filterProfiles(
+                        profiles = state.data,
+                        currentUserId = currentUserId,
+                        blockedUids = blocked,
+                        rawQuery = query
+                    )
+                )
+            }
+            else -> state
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = UiState.Success(emptyList())
+    )
+
+    val allDiscoveredProfiles: StateFlow<List<PublicProfile>> = _rawDiscoveryState
+        .map { (it as? UiState.Success)?.data.orEmpty() }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
 
     init {
         bootstrapProfile()
@@ -91,17 +200,19 @@ class ChatsViewModel(
     private val coreStreams = combine(
         profileRepository.observeMyProfile(currentUserId),
         profileRepository.observePrivateUser(currentUserId),
-        chatRepository.observeConversations(currentUserId),
-        chatRepository.observeChatPrefs(currentUserId),
-        profileRepository.observeDiscoverableProfiles(currentUserId)
-    ) { myProfile, privateUser, conversations, prefs, profiles ->
-        val profilesMap = profiles.associateBy { it.userId.ifBlank { it.id } }
+        chatRepository.observeConversationPage(currentUserId),
+        chatRepository.observeChatPrefs(currentUserId)
+    ) { myProfile, privateUser, convPage, prefs ->
+        liveConvCursor = convPage.lastCursor
+        if (!hasFetchedOlderConvOnce) {
+            _hasMoreConversations.value = convPage.hasMore && convPage.lastCursor != null
+        }
+        myProfile?.let { ProfileCache.put(it) }
         ChatsUiSnapshot(
             myProfile = myProfile,
             privateUser = privateUser,
-            conversations = conversations,
-            chatPrefs = prefs,
-            profilesById = profilesMap
+            conversations = convPage.conversations,
+            chatPrefs = prefs
         )
     }
 
@@ -123,12 +234,38 @@ class ChatsViewModel(
         Triple(filter, query, archived)
     }
 
+    private val paginationStreams = combine(
+        _olderConversations,
+        _hasMoreConversations,
+        _loadingOlderConversations,
+        _loadMoreConversationsError
+    ) { older, hasMore, loading, error ->
+        ConversationPaginationState(older, hasMore, loading, error)
+    }
+
     val uiState: StateFlow<UiState<ChatsUiSnapshot>> = combine(
         coreStreams,
         secondaryStreams,
-        filterStreams
-    ) { core, sec, flt ->
+        filterStreams,
+        _participantProfiles,
+        paginationStreams
+    ) { core, sec, flt, participantProfiles, page ->
+        val mergedConversations = ChatRepository.mergeConversationPages(
+            live = core.conversations,
+            older = page.older
+        )
+        scheduleMissingParticipantFetch(
+            conversations = mergedConversations,
+            friendRequests = sec.friendRequests,
+            messageRequests = sec.messageRequests
+        )
+        val profilesMap = buildMap {
+            putAll(participantProfiles)
+            core.myProfile?.let { put(it.userId.ifBlank { it.id }, it) }
+        }
         core.copy(
+            conversations = mergedConversations,
+            profilesById = profilesMap,
             blockedUsers = sec.blockedUsers,
             bookmarks = sec.bookmarks,
             friendRequests = sec.friendRequests,
@@ -136,7 +273,10 @@ class ChatsViewModel(
             lockedChatIds = sec.lockedChatIds,
             selectedFilter = flt.first,
             searchQuery = flt.second,
-            showArchived = flt.third
+            showArchived = flt.third,
+            hasMoreConversations = page.hasMore,
+            loadingOlderConversations = page.loading,
+            loadMoreConversationsError = page.error
         )
     }
         .map<ChatsUiSnapshot, UiState<ChatsUiSnapshot>> { UiState.Success(it) }
@@ -155,6 +295,130 @@ class ChatsViewModel(
             initialValue = UiState.Loading
         )
 
+    private fun scheduleMissingParticipantFetch(
+        conversations: List<Conversation>,
+        friendRequests: List<FriendRequest>,
+        messageRequests: List<MessageRequest>
+    ) {
+        val needed = LinkedHashSet<String>()
+        conversations.forEach { conv ->
+            val other = conv.otherMemberUid(currentUserId)
+            if (!other.isNullOrBlank()) needed.add(other)
+            if (conv.typingUid.isNotBlank() && conv.typingUid != currentUserId) {
+                needed.add(conv.typingUid)
+            }
+            if (conv.lastMessageSenderId.isNotBlank() && conv.lastMessageSenderId != currentUserId) {
+                needed.add(conv.lastMessageSenderId)
+            }
+        }
+        friendRequests.forEach { req ->
+            if (req.senderId != currentUserId && req.senderId.isNotBlank()) needed.add(req.senderId)
+            if (req.receiverId != currentUserId && req.receiverId.isNotBlank()) needed.add(req.receiverId)
+        }
+        messageRequests.forEach { req ->
+            if (req.senderId != currentUserId && req.senderId.isNotBlank()) needed.add(req.senderId)
+            if (req.receiverId != currentUserId && req.receiverId.isNotBlank()) needed.add(req.receiverId)
+        }
+        if (needed.isEmpty()) return
+        val capped = needed.take(50).toSet()
+        if (capped == lastRequestedParticipantUids) return
+        lastRequestedParticipantUids = capped
+        val cachedNow = ProfileCache.getMany(capped)
+        if (cachedNow.isNotEmpty() && _participantProfiles.value != cachedNow) {
+            _participantProfiles.value = _participantProfiles.value + cachedNow
+        }
+        val missing = ProfileCache.missingUids(capped)
+        if (missing.isEmpty()) return
+
+        participantFetchJob?.cancel()
+        participantFetchJob = viewModelScope.launch {
+            val resolved = profileRepository.fetchMissingProfiles(missing)
+            if (resolved.isNotEmpty()) {
+                _participantProfiles.value = _participantProfiles.value + resolved
+            }
+        }
+    }
+
+    fun setDiscoveryOpen(open: Boolean) {
+        isDiscoveryOpen = open
+        if (!open) {
+            discoveryFetchJob?.cancel()
+            discoveryFetchJob = null
+            _discoveryQuery.value = ""
+            return
+        }
+        ensureDiscoverableProfilesLoaded(forceRefresh = false)
+    }
+
+    fun updateDiscoveryQuery(query: String) {
+        _discoveryQuery.value = query
+    }
+
+    fun refreshDiscovery() {
+        ensureDiscoverableProfilesLoaded(forceRefresh = true)
+    }
+
+    private fun ensureDiscoverableProfilesLoaded(forceRefresh: Boolean) {
+        if (!forceRefresh &&
+            cachedDiscoverableProfiles.isNotEmpty() &&
+            DiscoveryQueryHelper.isCacheFresh(lastDiscoveryFetchedAtMs)
+        ) {
+            _rawDiscoveryState.value = UiState.Success(cachedDiscoverableProfiles)
+            return
+        }
+        if (discoveryFetchJob?.isActive == true && !forceRefresh) return
+        discoveryFetchJob?.cancel()
+        _rawDiscoveryState.value = UiState.Loading
+        discoveryFetchJob = viewModelScope.launch {
+            val res = profileRepository.fetchDiscoverableProfilesOnce(currentUserId)
+            if (!isDiscoveryOpen) return@launch
+            res.onSuccess { list ->
+                cachedDiscoverableProfiles = list
+                lastDiscoveryFetchedAtMs = System.currentTimeMillis()
+                _rawDiscoveryState.value = UiState.Success(list)
+            }.onFailure { err ->
+                _rawDiscoveryState.value = UiState.Error(
+                    friendlyUserMessage(err, "Couldn't load people right now. Please check your connection.")
+                )
+            }
+        }
+    }
+
+    fun loadOlderConversations() {
+        if (_loadingOlderConversations.value || !_hasMoreConversations.value) return
+        val cursor = if (hasFetchedOlderConvOnce) olderConvCursor else liveConvCursor
+        if (cursor == null) {
+            _hasMoreConversations.value = false
+            return
+        }
+        _loadingOlderConversations.value = true
+        _loadMoreConversationsError.value = null
+        viewModelScope.launch {
+            val res = chatRepository.fetchOlderConversations(
+                userId = currentUserId,
+                afterCursor = cursor,
+                pageSize = ChatRepository.CONVERSATIONS_LIMIT
+            )
+            _loadingOlderConversations.value = false
+            res.onSuccess { page ->
+                hasFetchedOlderConvOnce = true
+                olderConvCursor = page.lastCursor
+                _hasMoreConversations.value = page.hasMore && page.lastCursor != null
+                if (page.conversations.isNotEmpty()) {
+                    _olderConversations.value = ChatRepository.mergeConversationPages(
+                        live = _olderConversations.value,
+                        older = page.conversations
+                    )
+                }
+            }.onFailure { err ->
+                _loadMoreConversationsError.value = friendlyUserMessage(
+                    err,
+                    "Couldn't load older chats. Tap to retry."
+                )
+            }
+        }
+    }
+
     fun selectFilter(filter: ChatFilter) {
         _selectedFilter.value = filter
     }
@@ -169,6 +433,12 @@ class ChatsViewModel(
 
     fun clearActionMessage() {
         _actionMessage.value = null
+    }
+
+    override fun onCleared() {
+        discoveryFetchJob?.cancel()
+        participantFetchJob?.cancel()
+        super.onCleared()
     }
 
     fun startDirectChat(

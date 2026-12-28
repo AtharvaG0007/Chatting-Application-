@@ -1,7 +1,5 @@
 package com.example.feature.profile
 
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -65,7 +63,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -104,6 +101,7 @@ fun ContactProfileScreen(
     bookmarks: List<BookmarkItem>,
     allProfiles: Map<String, com.example.data.model.PublicProfile> = emptyMap(),
     globalAppThemeKey: String = "mocha",
+    onOpenAddMember: () -> Unit = {},
     onBack: () -> Unit,
     onLeftGroup: () -> Unit
 ) {
@@ -299,7 +297,7 @@ fun ContactProfileScreen(
                     ) {
                         val previewSlice = sharedMedia.take(4)
                         previewSlice.forEachIndexed { idx, dataUri ->
-                            val bmp = remember(dataUri) { decodeProfileMedia(dataUri) }
+                            val bmp = com.example.feature.conversation.rememberDecodedDataUri(dataUri, maxDimPx = 256)
                             val overflow = if (idx == 3 && sharedMedia.size > 4) sharedMedia.size - 4 else 0
                             Box(
                                 modifier = Modifier
@@ -399,7 +397,12 @@ fun ContactProfileScreen(
                             modifier = Modifier.weight(1f)
                         )
                         if (isAdmin) {
-                            TextButton(onClick = { showAddMemberSheet = true }) {
+                            TextButton(
+                                onClick = {
+                                    onOpenAddMember()
+                                    showAddMemberSheet = true
+                                }
+                            ) {
                                 Icon(
                                     imageVector = Icons.Outlined.GroupAdd,
                                     contentDescription = "Add member",
@@ -562,8 +565,12 @@ fun ContactProfileScreen(
                             .fillMaxWidth()
                             .height(340.dp)
                     ) {
-                        items(sharedMedia) { dataUri ->
-                            val bmp = remember(dataUri) { decodeProfileMedia(dataUri) }
+                        items(
+                            items = sharedMedia,
+                            key = { "${it.length}_${it.hashCode()}" },
+                            contentType = { "media_tile" }
+                        ) { dataUri ->
+                            val bmp = com.example.feature.conversation.rememberDecodedDataUri(dataUri, maxDimPx = 256)
                             Box(
                                 modifier = Modifier
                                     .aspectRatio(1f)
@@ -810,12 +817,4 @@ fun ContactProfileScreen(
             onDismiss = { showLeaveGroupConfirm = false }
         )
     }
-}
-
-private fun decodeProfileMedia(dataUri: String) = try {
-    val base64 = dataUri.substringAfter("base64,", dataUri)
-    val bytes = Base64.decode(base64, Base64.DEFAULT)
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-} catch (_: Exception) {
-    null
 }

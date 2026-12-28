@@ -1,7 +1,5 @@
 package com.example.feature.updates
 
-import android.graphics.BitmapFactory
-import android.util.Base64
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -55,7 +53,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -452,17 +449,12 @@ fun UpdatesScreen(
             }
         }
         val bgColors = WallpaperPresets[update.backgroundStyle] ?: WallpaperPresets.getValue("mocha_dusk")
-        val bmp = remember(update.imageData) {
-            if (update.imageData.isNotBlank()) {
-                try {
-                    val b64 = update.imageData.substringAfter("base64,", update.imageData)
-                    val bytes = Base64.decode(b64, Base64.DEFAULT)
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                } catch (_: Exception) {
-                    null
-                }
-            } else null
-        }
+        val bmp = if (update.imageData.isNotBlank()) {
+            com.example.feature.conversation.rememberDecodedDataUri(
+                dataUri = update.imageData,
+                maxDimPx = 1024
+            )
+        } else null
 
         Dialog(
             onDismissRequest = { viewingUpdate = null },

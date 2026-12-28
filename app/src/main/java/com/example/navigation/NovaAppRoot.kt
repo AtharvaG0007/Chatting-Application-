@@ -177,6 +177,7 @@ fun NovaAppRoot() {
                                 scope = scope,
                                 beforeSignOut = {
                                     DiscreetNotificationWatcher.stop()
+                                    com.example.data.repository.SharedUserStreams.clearAll()
                                     ProfileCache.clear()
                                     BitmapDataUriCache.clear()
                                     beforeSignOut()
@@ -352,6 +353,9 @@ private fun AuthenticatedAppHost(
 
     val chatsState by chatsViewModel.uiState.collectAsStateWithLifecycle()
     val chatsMessage by chatsViewModel.actionMessage.collectAsStateWithLifecycle()
+    val discoveryState by chatsViewModel.discoveryState.collectAsStateWithLifecycle()
+    val discoveryQuery by chatsViewModel.discoveryQuery.collectAsStateWithLifecycle()
+    val allDiscoveredProfiles by chatsViewModel.allDiscoveredProfiles.collectAsStateWithLifecycle()
     var lastSnackbarIsError by remember { mutableStateOf(false) }
 
     LaunchedEffect(chatsMessage) {
@@ -451,6 +455,7 @@ private fun AuthenticatedAppHost(
                                         onToggleWorkLabel = chatsViewModel::toggleWorkLabel,
                                         onToggleArchive = chatsViewModel::toggleArchive,
                                         onToggleLock = chatsViewModel::setChatLocked,
+                                        onLoadMoreConversations = chatsViewModel::loadOlderConversations,
                                         contentBottomPadding = PaddingValues(bottom = 112.dp)
                                     )
                                 }
@@ -467,7 +472,13 @@ private fun AuthenticatedAppHost(
                                             }
                                         },
                                         onPostToStory = { dataUri, caption ->
-                                            val audience = snapshot?.profilesById?.values?.map { it.userId }.orEmpty()
+                                            val audience = buildSet {
+                                                snapshot?.conversations?.forEach { conv ->
+                                                    addAll(conv.memberUids)
+                                                }
+                                                snapshot?.profilesById?.keys?.let { addAll(it) }
+                                                add(currentUserId)
+                                            }.toList()
                                             updatesViewModel.postUpdate(
                                                 author = myProfile,
                                                 body = caption,
@@ -599,15 +610,29 @@ private fun AuthenticatedAppHost(
                     }
                 )
 
+                val discoveredMap = remember(snapshot?.profilesById, allDiscoveredProfiles) {
+                    buildMap {
+                        snapshot?.profilesById?.let { putAll(it) }
+                        allDiscoveredProfiles.forEach { prof ->
+                            val uid = prof.userId.ifBlank { prof.id }
+                            if (uid.isNotBlank()) put(uid, prof)
+                        }
+                    }
+                }
                 ContactProfileScreen(
                     currentUserId = currentUserId,
                     viewModel = roomViewModel,
                     allConversations = snapshot?.conversations.orEmpty(),
                     bookmarks = snapshot?.bookmarks.orEmpty(),
-                    allProfiles = snapshot?.profilesById.orEmpty(),
+                    allProfiles = discoveredMap,
                     globalAppThemeKey = appThemeKey,
-                    onBack = { navController.popBackStack() },
+                    onOpenAddMember = { chatsViewModel.setDiscoveryOpen(true) },
+                    onBack = {
+                        chatsViewModel.setDiscoveryOpen(false)
+                        navController.popBackStack()
+                    },
                     onLeftGroup = {
+                        chatsViewModel.setDiscoveryOpen(false)
                         navController.popBackStack(ROUTE_HOME, inclusive = false)
                     }
                 )
@@ -693,14 +718,23 @@ private fun AuthenticatedAppHost(
             }
         }
 
-        // New Chat / Group Modal Sheet
+        // New Chat / Group Modal Sheet (demand-driven profile discovery lifecycle)
         if (showNewChatSheet) {
+            DisposableEffect(Unit) {
+                chatsViewModel.setDiscoveryOpen(true)
+                onDispose {
+                    chatsViewModel.setDiscoveryOpen(false)
+                }
+            }
             val blockedUids = snapshot?.blockedUsers?.map { it.blockedUid }?.toSet().orEmpty()
             NewChatBottomSheet(
                 currentUserId = currentUserId,
                 myProfile = snapshot?.myProfile,
                 conversations = snapshot?.conversations.orEmpty(),
-                discoverableProfiles = snapshot?.profilesById?.values?.toList().orEmpty(),
+                discoveryState = discoveryState,
+                searchQuery = discoveryQuery,
+                onSearchQueryChange = chatsViewModel::updateDiscoveryQuery,
+                onRetryDiscovery = chatsViewModel::refreshDiscovery,
                 friendRequests = snapshot?.friendRequests.orEmpty(),
                 messageRequests = snapshot?.messageRequests.orEmpty(),
                 blockedUids = blockedUids,

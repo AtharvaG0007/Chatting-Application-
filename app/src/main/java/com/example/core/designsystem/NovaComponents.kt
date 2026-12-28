@@ -1,7 +1,5 @@
 package com.example.core.designsystem
 
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -57,9 +55,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -156,7 +154,7 @@ fun NovaBackground(
 
     val decodedWallpaper by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
         initialValue = if (effectiveType == "image" && effectiveValue.isNotBlank()) {
-            com.example.core.media.BitmapDataUriCache.getCachedOrNull(effectiveValue)
+            com.example.core.media.BitmapDataUriCache.getCachedOrNull(effectiveValue, maxDimPx = 1024)
         } else {
             null
         },
@@ -164,7 +162,7 @@ fun NovaBackground(
         key2 = effectiveValue
     ) {
         value = if (effectiveType == "image" && effectiveValue.isNotBlank()) {
-            com.example.core.media.BitmapDataUriCache.getOrDecodeAsync(effectiveValue)
+            com.example.core.media.BitmapDataUriCache.getOrDecodeAsync(effectiveValue, maxDimPx = 1024)
         } else {
             null
         }
@@ -449,16 +447,20 @@ fun UserAvatar(
             else -> "NC"
         }
     }
+    val targetMaxDimPx = with(LocalDensity.current) {
+        size.roundToPx().coerceIn(96, 256)
+    }
     val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
         initialValue = if (avatarData.isNotBlank()) {
-            com.example.core.media.BitmapDataUriCache.getCachedOrNull(avatarData)
+            com.example.core.media.BitmapDataUriCache.getCachedOrNull(avatarData, maxDimPx = targetMaxDimPx)
         } else {
             null
         },
-        key1 = avatarData
+        key1 = avatarData,
+        key2 = targetMaxDimPx
     ) {
         value = if (avatarData.isNotBlank()) {
-            com.example.core.media.BitmapDataUriCache.getOrDecodeAsync(avatarData)
+            com.example.core.media.BitmapDataUriCache.getOrDecodeAsync(avatarData, maxDimPx = targetMaxDimPx)
         } else {
             null
         }

@@ -220,12 +220,56 @@ object ImageCompressionHelper {
         }
     }
 
-    fun decodeDataUriToBitmap(dataUri: String): Bitmap? {
+    const val MAX_DATA_URI_LENGTH = 262_144
+
+    /**
+     * Computes a power-of-2 BitmapFactory.Options.inSampleSize that keeps the decoded
+     * dimensions close to (and not unnecessarily larger than) [maxDimPx].
+     */
+    fun computeInSampleSize(srcWidth: Int, srcHeight: Int, maxDimPx: Int): Int {
+        if (srcWidth <= 0 || srcHeight <= 0 || maxDimPx <= 0) return 1
+        var sampleSize = 1
+        while ((srcWidth / sampleSize) > maxDimPx * 2 || (srcHeight / sampleSize) > maxDimPx * 2) {
+            sampleSize *= 2
+        }
+        return sampleSize
+    }
+
+    fun decodeDataUriToBitmap(dataUri: String, maxDimPx: Int = 512): Bitmap? {
+        if (dataUri.isBlank() || dataUri.length > MAX_DATA_URI_LENGTH) return null
         return try {
+            val isJpeg = dataUri.startsWith("data:image/jpeg", ignoreCase = true) ||
+                dataUri.startsWith("data:image/jpg", ignoreCase = true)
             val base64Part = dataUri.substringAfter("base64,", dataUri)
             val decoded = Base64.decode(base64Part, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(decoded, 0, decoded.size)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(decoded, 0, decoded.size, bounds)
+            val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDimPx)
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = if (isJpeg) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+            }
+            BitmapFactory.decodeByteArray(decoded, 0, decoded.size, opts)
         } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    fun decodeFileToBitmapDownsampled(filePath: String, maxDimPx: Int = 1440): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(filePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDimPx)
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeFile(filePath, opts)
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
             null
         }
     }
@@ -235,10 +279,7 @@ object ImageCompressionHelper {
         BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
-        var sampleSize = 1
-        while (bounds.outWidth / sampleSize > MAX_DIM_PX * 2 || bounds.outHeight / sampleSize > MAX_DIM_PX * 2) {
-            sampleSize *= 2
-        }
+        val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, MAX_DIM_PX)
         val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
         val original = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts) ?: return null
 
@@ -286,59 +327,83 @@ object ImageCompressionHelper {
 
 /**
  * Shared, bounded in-memory cache for decoded Base64 ImageBitmaps (avatars, chat photos,
- * custom wallpapers) so scrolling and recomposition do not re-decode images on the main thread.
+ * custom wallpapers) with size-bucketed keys, downsampling, RGB_565 for JPEGs, and
+ * oversized payload protection so scrolling and recomposition do not jank or spike RAM.
  */
 object BitmapDataUriCache {
+    const val DEFAULT_MAX_DIM_PX = 512
     private const val MAX_CACHE_BYTES = 12 * 1024 * 1024 // 12 MB budget for low-end devices
 
-    private val cache = object : android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(MAX_CACHE_BYTES) {
-        override fun sizeOf(key: String, value: androidx.compose.ui.graphics.ImageBitmap): Int {
-            return (value.width * value.height * 4).coerceAtLeast(1024)
+    private data class CacheEntry(
+        val image: androidx.compose.ui.graphics.ImageBitmap,
+        val byteCount: Int
+    )
+
+    private val cache = object : android.util.LruCache<String, CacheEntry>(MAX_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: CacheEntry): Int {
+            return value.byteCount.coerceAtLeast(1024)
         }
     }
 
-    private fun keyFor(dataUri: String): String {
+    private fun bucketMaxDim(maxDimPx: Int): Int {
+        return when {
+            maxDimPx <= 96 -> 96
+            maxDimPx <= 192 -> 192
+            maxDimPx <= 256 -> 256
+            maxDimPx <= 384 -> 384
+            maxDimPx <= 512 -> 512
+            else -> 1024
+        }
+    }
+
+    private fun keyFor(dataUri: String, maxDimPx: Int): String {
         val len = dataUri.length
         val hash = dataUri.hashCode()
         val tail = if (len > 24) dataUri.substring(len - 24) else dataUri
-        return "${len}_${hash}_$tail"
+        return "${bucketMaxDim(maxDimPx)}_${len}_${hash}_$tail"
     }
 
-    fun getCachedOrNull(dataUri: String): androidx.compose.ui.graphics.ImageBitmap? {
-        if (dataUri.isBlank()) return null
-        val key = keyFor(dataUri)
+    fun getCachedOrNull(
+        dataUri: String,
+        maxDimPx: Int = DEFAULT_MAX_DIM_PX
+    ): androidx.compose.ui.graphics.ImageBitmap? {
+        if (dataUri.isBlank() || dataUri.length > ImageCompressionHelper.MAX_DATA_URI_LENGTH) return null
+        val key = keyFor(dataUri, maxDimPx)
         synchronized(cache) {
-            return cache.get(key)
+            return cache.get(key)?.image
         }
     }
 
-    suspend fun getOrDecodeAsync(dataUri: String): androidx.compose.ui.graphics.ImageBitmap? {
-        if (dataUri.isBlank()) return null
-        getCachedOrNull(dataUri)?.let { return it }
+    suspend fun getOrDecodeAsync(
+        dataUri: String,
+        maxDimPx: Int = DEFAULT_MAX_DIM_PX
+    ): androidx.compose.ui.graphics.ImageBitmap? {
+        if (dataUri.isBlank() || dataUri.length > ImageCompressionHelper.MAX_DATA_URI_LENGTH) return null
+        getCachedOrNull(dataUri, maxDimPx)?.let { return it }
         return withContext(Dispatchers.Default) {
-            getOrDecode(dataUri)
+            getOrDecode(dataUri, maxDimPx)
         }
     }
 
-    fun getOrDecode(dataUri: String): androidx.compose.ui.graphics.ImageBitmap? {
-        if (dataUri.isBlank()) return null
-        val key = keyFor(dataUri)
+    fun getOrDecode(
+        dataUri: String,
+        maxDimPx: Int = DEFAULT_MAX_DIM_PX
+    ): androidx.compose.ui.graphics.ImageBitmap? {
+        if (dataUri.isBlank() || dataUri.length > ImageCompressionHelper.MAX_DATA_URI_LENGTH) return null
+        val bucket = bucketMaxDim(maxDimPx)
+        val key = keyFor(dataUri, bucket)
         synchronized(cache) {
-            cache.get(key)?.let { return it }
+            cache.get(key)?.let { return it.image }
         }
-        val decoded = try {
-            val base64Part = dataUri.substringAfter("base64,", dataUri)
-            val bytes = Base64.decode(base64Part, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        } catch (_: Exception) {
-            null
+        val bitmap = ImageCompressionHelper.decodeDataUriToBitmap(dataUri, bucket) ?: return null
+        val entry = CacheEntry(
+            image = bitmap.asImageBitmap(),
+            byteCount = bitmap.allocationByteCount.coerceAtLeast(1024)
+        )
+        synchronized(cache) {
+            cache.put(key, entry)
         }
-        if (decoded != null) {
-            synchronized(cache) {
-                cache.put(key, decoded)
-            }
-        }
-        return decoded
+        return entry.image
     }
 
     fun clear() {

@@ -148,9 +148,7 @@ object DiscreetNotificationHelper {
 object DiscreetNotificationWatcher {
     private val lock = Any()
     private var watchingUserId: String? = null
-    private var conversationsReg: ListenerRegistration? = null
-    private var privateUserReg: ListenerRegistration? = null
-    private var chatPrefsReg: ListenerRegistration? = null
+    private var watcherAppContext: Context? = null
 
     @Volatile
     private var notificationsEnabled: Boolean = true
@@ -171,6 +169,31 @@ object DiscreetNotificationWatcher {
 
     private val _inAppBanner = kotlinx.coroutines.flow.MutableStateFlow(InAppNotificationBannerState())
     val inAppBanner: kotlinx.coroutines.flow.StateFlow<InAppNotificationBannerState> = _inAppBanner
+
+    private val sharedConsumer = object : com.example.data.repository.SharedWatcherConsumer {
+        override fun onPrivateUserNotificationsChanged(enabled: Boolean) {
+            notificationsEnabled = enabled
+        }
+
+        override fun onMutedConversationsChanged(mutedIds: Set<String>) {
+            synchronized(lock) {
+                if (mutedConversationIds != mutedIds) {
+                    mutedConversationIds.clear()
+                    mutedConversationIds.addAll(mutedIds)
+                }
+            }
+        }
+
+        override fun onConversationsSnapshot(snapshot: com.google.firebase.firestore.QuerySnapshot) {
+            val uid: String
+            val appContext: Context
+            synchronized(lock) {
+                uid = watchingUserId ?: return
+                appContext = watcherAppContext ?: return
+            }
+            handleConversationsSnapshot(uid, appContext, snapshot)
+        }
+    }
 
     fun setActiveConversation(conversationId: String?) {
         activeConversationId = conversationId
@@ -220,182 +243,162 @@ object DiscreetNotificationWatcher {
         val appContext = context.applicationContext
 
         synchronized(lock) {
-            if (watchingUserId == uid && conversationsReg != null) return
+            if (watchingUserId == uid) return
             stopLocked()
             watchingUserId = uid
+            watcherAppContext = appContext
             baselineLoaded = false
             lastSeenMessageMs.clear()
             lastSeenTypingMs.clear()
             mutedConversationIds.clear()
             notificationsEnabled = true
+        }
 
-            DiscreetNotificationHelper.ensureChannel(appContext)
+        DiscreetNotificationHelper.ensureChannel(appContext)
+        val db = com.example.core.firebase.NovaFirestore.getInstance(appContext)
+        com.example.data.repository.SharedUserStreams.attachWatcher(db, uid, sharedConsumer)
+    }
 
-            val db = com.example.core.firebase.NovaFirestore.getInstance(appContext)
-
-            privateUserReg = db.collection("users").document(uid)
-                .addSnapshotListener { snap, error ->
-                    if (error != null || snap == null || !snap.exists()) return@addSnapshotListener
-                    notificationsEnabled = snap.getBoolean("notificationsEnabled") ?: true
+    private fun handleConversationsSnapshot(
+        uid: String,
+        appContext: Context,
+        snap: com.google.firebase.firestore.QuerySnapshot
+    ) {
+        var shouldShowSystemAlert = false
+        val nowMs = System.currentTimeMillis()
+        synchronized(lock) {
+            if (watchingUserId != uid) return
+            if (!baselineLoaded) {
+                snap.documents.forEach { doc ->
+                    lastSeenMessageMs[doc.id] = extractTimestampMs(doc.get("lastMessageAt"))
+                    lastSeenTypingMs[doc.id] = extractTimestampMs(doc.get("typingUpdatedAt"))
                 }
+                baselineLoaded = true
+                return
+            }
 
-            chatPrefsReg = db.collection("users").document(uid).collection("chat_prefs")
-                .limit(120L)
-                .addSnapshotListener { snap, error ->
-                    if (error != null || snap == null) return@addSnapshotListener
-                    synchronized(lock) {
-                        mutedConversationIds.clear()
-                        snap.documents.forEach { doc ->
-                            if (doc.getBoolean("muted") == true) {
-                                val convId = doc.getString("conversationId")?.ifBlank { doc.id } ?: doc.id
-                                mutedConversationIds.add(convId)
-                            }
-                        }
-                    }
+            var updatedBanner = bannerQueue.expireTyping(nowMs)
+
+            snap.documentChanges.forEach { change ->
+                if (change.type == DocumentChange.Type.REMOVED) return@forEach
+                val doc = change.document
+                val convId = doc.id
+                val senderId = doc.getString("lastMessageSenderId").orEmpty()
+                val senderNameRaw = doc.getString("lastMessageSenderName").orEmpty()
+                val previewRaw = doc.getString("lastMessageText").orEmpty()
+                val tsMs = extractTimestampMs(doc.get("lastMessageAt"))
+                val prevMs = lastSeenMessageMs[convId]
+                val isMuted = convId in mutedConversationIds
+                val isCurrentConv = activeConversationId != null && activeConversationId == convId
+
+                val notify = DiscreetNotificationDecision.shouldNotify(
+                    isBaselineLoaded = true,
+                    currentUserId = uid,
+                    notificationsEnabled = notificationsEnabled,
+                    conversationId = convId,
+                    activeConversationId = activeConversationId,
+                    isConversationMuted = isMuted,
+                    lastMessageSenderId = senderId,
+                    lastMessageAtMs = tsMs,
+                    previousSeenMs = prevMs
+                )
+                if (tsMs > (prevMs ?: 0L)) {
+                    lastSeenMessageMs[convId] = tsMs
                 }
-
-            conversationsReg = db.collection("conversations")
-                .whereArrayContains("memberUids", uid)
-                .limit(60L)
-                .addSnapshotListener { snap, error ->
-                    if (error != null || snap == null) return@addSnapshotListener
-                    var shouldShowSystemAlert = false
-                    val nowMs = System.currentTimeMillis()
-                    synchronized(lock) {
-                        if (!baselineLoaded) {
-                            snap.documents.forEach { doc ->
-                                lastSeenMessageMs[doc.id] = extractTimestampMs(doc.get("lastMessageAt"))
-                                lastSeenTypingMs[doc.id] = extractTimestampMs(doc.get("typingUpdatedAt"))
-                            }
-                            baselineLoaded = true
-                            return@addSnapshotListener
-                        }
-
-                        var updatedBanner = bannerQueue.expireTyping(nowMs)
-
-                        snap.documentChanges.forEach { change ->
-                            if (change.type == DocumentChange.Type.REMOVED) return@forEach
-                            val doc = change.document
-                            val convId = doc.id
-                            val senderId = doc.getString("lastMessageSenderId").orEmpty()
-                            val senderNameRaw = doc.getString("lastMessageSenderName").orEmpty()
-                            val previewRaw = doc.getString("lastMessageText").orEmpty()
-                            val tsMs = extractTimestampMs(doc.get("lastMessageAt"))
-                            val prevMs = lastSeenMessageMs[convId]
-                            val isMuted = convId in mutedConversationIds
-                            val isCurrentConv = activeConversationId != null && activeConversationId == convId
-
-                            val notify = DiscreetNotificationDecision.shouldNotify(
-                                isBaselineLoaded = true,
-                                currentUserId = uid,
-                                notificationsEnabled = notificationsEnabled,
+                if (notify) {
+                    if (appUnlockedAndVisible) {
+                        val isLocked = convId in lockedConversationIds
+                        val profile = profilesCache[senderId]
+                            ?: com.example.data.repository.ProfileCache.get(senderId)
+                        val rawName = profile?.displayName?.ifBlank { null }
+                            ?: senderNameRaw.ifBlank { "New message" }
+                        val rawPreview = previewRaw.ifBlank { "Sent a message" }
+                        val (displayName, safePreview) = DiscreetNotificationDecision.resolveOverlayContent(
+                            isLocked = isLocked,
+                            senderName = rawName,
+                            previewText = rawPreview,
+                            isTyping = false
+                        )
+                        val dedupKey = "${convId}_${tsMs}_$senderId"
+                        updatedBanner = bannerQueue.enqueueMessage(
+                            InAppNotification(
+                                id = "msg_$dedupKey",
+                                dedupKey = dedupKey,
                                 conversationId = convId,
-                                activeConversationId = activeConversationId,
-                                isConversationMuted = isMuted,
-                                lastMessageSenderId = senderId,
-                                lastMessageAtMs = tsMs,
-                                previousSeenMs = prevMs
+                                senderId = senderId,
+                                senderName = displayName,
+                                avatarData = if (isLocked) "" else profile?.avatarData.orEmpty(),
+                                avatarGradient = if (isLocked) "slate" else (profile?.avatarGradient?.ifBlank { "caramel" } ?: "caramel"),
+                                previewText = safePreview,
+                                isTyping = false,
+                                timestampMs = nowMs
                             )
-                            if (tsMs > (prevMs ?: 0L)) {
-                                lastSeenMessageMs[convId] = tsMs
-                            }
-                            if (notify) {
-                                if (appUnlockedAndVisible) {
-                                    val isLocked = convId in lockedConversationIds
-                                    val profile = profilesCache[senderId]
-                                    val rawName = profile?.displayName?.ifBlank { null }
-                                        ?: senderNameRaw.ifBlank { "New message" }
-                                    val rawPreview = previewRaw.ifBlank { "Sent a message" }
-                                    val (displayName, safePreview) = DiscreetNotificationDecision.resolveOverlayContent(
-                                        isLocked = isLocked,
-                                        senderName = rawName,
-                                        previewText = rawPreview,
-                                        isTyping = false
-                                    )
-                                    val dedupKey = "${convId}_${tsMs}_$senderId"
-                                    updatedBanner = bannerQueue.enqueueMessage(
-                                        InAppNotification(
-                                            id = "msg_$dedupKey",
-                                            dedupKey = dedupKey,
-                                            conversationId = convId,
-                                            senderId = senderId,
-                                            senderName = displayName,
-                                            avatarData = if (isLocked) "" else profile?.avatarData.orEmpty(),
-                                            avatarGradient = if (isLocked) "slate" else (profile?.avatarGradient?.ifBlank { "caramel" } ?: "caramel"),
-                                            previewText = safePreview,
-                                            isTyping = false,
-                                            timestampMs = nowMs
-                                        )
-                                    )
-                                } else {
-                                    shouldShowSystemAlert = true
-                                }
-                            } else if (appUnlockedAndVisible && notificationsEnabled && !isMuted && !isCurrentConv) {
-                                // Lightweight optional typing notification for closed conversations
-                                val typingUid = doc.getString("typingUid").orEmpty()
-                                val typingUpdatedMs = extractTimestampMs(doc.get("typingUpdatedAt"))
-                                val prevTypingMs = lastSeenTypingMs[convId] ?: 0L
-                                if (typingUid.isNotBlank() &&
-                                    typingUid != uid &&
-                                    typingUpdatedMs > 0L &&
-                                    (nowMs - typingUpdatedMs) <= 6_500L &&
-                                    typingUpdatedMs > prevTypingMs
-                                ) {
-                                    lastSeenTypingMs[convId] = typingUpdatedMs
-                                    val isLocked = convId in lockedConversationIds
-                                    val profile = profilesCache[typingUid]
-                                    val rawTypingName = profile?.displayName?.ifBlank { null }
-                                        ?: doc.getString("typingName")?.ifBlank { null }
-                                        ?: "Someone"
-                                    val (displayName, safePreview) = DiscreetNotificationDecision.resolveOverlayContent(
-                                        isLocked = isLocked,
-                                        senderName = rawTypingName,
-                                        previewText = "$rawTypingName is typing...",
-                                        isTyping = true
-                                    )
-                                    updatedBanner = bannerQueue.enqueueMessage(
-                                        InAppNotification(
-                                            id = "typing_${convId}_$typingUpdatedMs",
-                                            dedupKey = "typing_${convId}_$typingUpdatedMs",
-                                            conversationId = convId,
-                                            senderId = typingUid,
-                                            senderName = displayName,
-                                            avatarData = if (isLocked) "" else profile?.avatarData.orEmpty(),
-                                            avatarGradient = if (isLocked) "slate" else (profile?.avatarGradient?.ifBlank { "caramel" } ?: "caramel"),
-                                            previewText = safePreview,
-                                            isTyping = true,
-                                            timestampMs = typingUpdatedMs
-                                        )
-                                    )
-                                } else if (typingUid.isBlank()) {
-                                    updatedBanner = bannerQueue.clearTypingForConversation(convId)
-                                }
-                            }
-                        }
-
-                        _inAppBanner.value = updatedBanner
+                        )
+                    } else {
+                        shouldShowSystemAlert = true
                     }
-                    if (shouldShowSystemAlert) {
-                        DiscreetNotificationHelper.showDiscreetNotification(appContext)
+                } else if (appUnlockedAndVisible && notificationsEnabled && !isMuted && !isCurrentConv) {
+                    val typingUid = doc.getString("typingUid").orEmpty()
+                    val typingUpdatedMs = extractTimestampMs(doc.get("typingUpdatedAt"))
+                    val prevTypingMs = lastSeenTypingMs[convId] ?: 0L
+                    if (typingUid.isNotBlank() &&
+                        typingUid != uid &&
+                        typingUpdatedMs > 0L &&
+                        (nowMs - typingUpdatedMs) <= 6_500L &&
+                        typingUpdatedMs > prevTypingMs
+                    ) {
+                        lastSeenTypingMs[convId] = typingUpdatedMs
+                        val isLocked = convId in lockedConversationIds
+                        val profile = profilesCache[typingUid]
+                            ?: com.example.data.repository.ProfileCache.get(typingUid)
+                        val rawTypingName = profile?.displayName?.ifBlank { null }
+                            ?: doc.getString("typingName")?.ifBlank { null }
+                            ?: "Someone"
+                        val (displayName, safePreview) = DiscreetNotificationDecision.resolveOverlayContent(
+                            isLocked = isLocked,
+                            senderName = rawTypingName,
+                            previewText = "$rawTypingName is typing...",
+                            isTyping = true
+                        )
+                        updatedBanner = bannerQueue.enqueueMessage(
+                            InAppNotification(
+                                id = "typing_${convId}_$typingUpdatedMs",
+                                dedupKey = "typing_${convId}_$typingUpdatedMs",
+                                conversationId = convId,
+                                senderId = typingUid,
+                                senderName = displayName,
+                                avatarData = if (isLocked) "" else profile?.avatarData.orEmpty(),
+                                avatarGradient = if (isLocked) "slate" else (profile?.avatarGradient?.ifBlank { "caramel" } ?: "caramel"),
+                                previewText = safePreview,
+                                isTyping = true,
+                                timestampMs = typingUpdatedMs
+                            )
+                        )
+                    } else if (typingUid.isBlank()) {
+                        updatedBanner = bannerQueue.clearTypingForConversation(convId)
                     }
                 }
+            }
+
+            _inAppBanner.value = updatedBanner
+        }
+        if (shouldShowSystemAlert) {
+            DiscreetNotificationHelper.showDiscreetNotification(appContext)
         }
     }
 
     fun stop() {
+        val prevUid: String?
         synchronized(lock) {
+            prevUid = watchingUserId
             stopLocked()
         }
+        com.example.data.repository.SharedUserStreams.detachWatcher(prevUid)
     }
 
     private fun stopLocked() {
-        conversationsReg?.remove()
-        privateUserReg?.remove()
-        chatPrefsReg?.remove()
-        conversationsReg = null
-        privateUserReg = null
-        chatPrefsReg = null
         watchingUserId = null
+        watcherAppContext = null
         baselineLoaded = false
         lastSeenMessageMs.clear()
         lastSeenTypingMs.clear()

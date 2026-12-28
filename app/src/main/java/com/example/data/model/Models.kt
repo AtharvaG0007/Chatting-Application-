@@ -286,6 +286,13 @@ enum class ChatFilter(val label: String) {
 }
 
 object TimeFormatters {
+    private val monthDayFormat = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("MMM d", Locale.getDefault())
+    }
+    private val clockFormat = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("h:mma", Locale.getDefault())
+    }
+
     fun relativeTime(timestamp: Timestamp?): String {
         val date = timestamp?.toDate() ?: return "now"
         val diffMs = (System.currentTimeMillis() - date.time).coerceAtLeast(0L)
@@ -297,7 +304,7 @@ object TimeFormatters {
             mins < 60 -> "$mins mins"
             hours < 24 -> "${hours}h"
             days < 7 -> "${days}d"
-            else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(date)
+            else -> monthDayFormat.get()?.format(date) ?: ""
         }
     }
 
@@ -318,7 +325,7 @@ object TimeFormatters {
 
     fun messageClock(timestamp: Timestamp?): String {
         val date = timestamp?.toDate() ?: Date()
-        return SimpleDateFormat("h:mma", Locale.getDefault()).format(date).uppercase(Locale.getDefault())
+        return (clockFormat.get()?.format(date) ?: "").uppercase(Locale.getDefault())
     }
 
     fun formatDuration(seconds: Long): String {

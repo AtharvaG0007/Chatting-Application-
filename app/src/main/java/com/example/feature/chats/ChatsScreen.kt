@@ -109,6 +109,7 @@ fun ChatsScreen(
     onToggleWorkLabel: (String, Boolean) -> Unit,
     onToggleArchive: (String, Boolean) -> Unit,
     onToggleLock: (String, Boolean) -> Unit,
+    onLoadMoreConversations: () -> Unit = {},
     contentBottomPadding: PaddingValues = PaddingValues(bottom = 110.dp)
 ) {
     val context = LocalContext.current
@@ -334,7 +335,7 @@ fun ChatsScreen(
                         )
                     ) {
                         if (incomingMessageRequests.isNotEmpty() && !data.showArchived) {
-                            item(key = "message_requests_card") {
+                            item(key = "message_requests_card", contentType = "message_requests") {
                                 MessageRequestsCard(
                                     requests = incomingMessageRequests,
                                     profilesById = data.profilesById,
@@ -347,7 +348,7 @@ fun ChatsScreen(
                         }
 
                         if (incomingRequests.isNotEmpty() && !data.showArchived) {
-                            item(key = "friend_requests_card") {
+                            item(key = "friend_requests_card", contentType = "friend_requests") {
                                 FriendRequestsCard(
                                     requests = incomingRequests,
                                     profilesById = data.profilesById,
@@ -358,7 +359,7 @@ fun ChatsScreen(
                         }
 
                         if (filteredConversations.isEmpty()) {
-                            item(key = "empty_chats_after_requests") {
+                            item(key = "empty_chats_after_requests", contentType = "empty_state") {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -375,7 +376,11 @@ fun ChatsScreen(
                                 }
                             }
                         } else {
-                            items(filteredConversations, key = { it.id }) { conversation ->
+                            items(
+                                items = filteredConversations,
+                                key = { it.id },
+                                contentType = { "conversation" }
+                            ) { conversation ->
                                 val pref = data.chatPrefs[conversation.id]
                                 val isLocked = conversation.id in data.lockedChatIds
                                 val otherUid = conversation.otherMemberUid(currentUserId)
@@ -409,6 +414,52 @@ fun ChatsScreen(
                                     },
                                     onLongClick = { optionsConversation = conversation }
                                 )
+                            }
+
+                            if (data.hasMoreConversations && data.searchQuery.isBlank() && !data.showArchived) {
+                                item(key = "load_older_conversations", contentType = "load_more") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 12.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (data.loadingOlderConversations) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    color = NovaTheme.colors.accentPeachLink,
+                                                    strokeWidth = 2.dp
+                                                )
+                                                Text(
+                                                    text = "Loading older chats...",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = NovaTheme.colors.textSecondary
+                                                )
+                                            }
+                                        } else {
+                                            Text(
+                                                text = data.loadMoreConversationsError ?: "Load older chats",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (data.loadMoreConversationsError != null) {
+                                                    NovaTheme.colors.destructive
+                                                } else {
+                                                    NovaTheme.colors.accentPeachLink
+                                                },
+                                                modifier = Modifier
+                                                    .testTag("load_older_conversations_button")
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(NovaTheme.colors.blackCard.copy(alpha = 0.72f))
+                                                    .border(1.dp, NovaTheme.colors.glassBorder, RoundedCornerShape(14.dp))
+                                                    .clickable(onClick = onLoadMoreConversations)
+                                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -517,6 +568,10 @@ private fun ConversationRowItem(
         else -> conversation.lastMessageText
     }
 
+    val relativeTimeLabel = remember(conversation.lastMessageAt, conversation.createdAt) {
+        TimeFormatters.relativeTime(conversation.lastMessageAt ?: conversation.createdAt)
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -591,7 +646,7 @@ private fun ConversationRowItem(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                text = TimeFormatters.relativeTime(conversation.lastMessageAt ?: conversation.createdAt),
+                text = relativeTimeLabel,
                 style = MaterialTheme.typography.labelMedium,
                 color = NovaTheme.colors.textMuted
             )
@@ -718,7 +773,10 @@ fun NewChatBottomSheet(
     currentUserId: String,
     myProfile: PublicProfile?,
     conversations: List<Conversation>,
-    discoverableProfiles: List<PublicProfile>,
+    discoveryState: UiState<List<PublicProfile>>,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onRetryDiscovery: () -> Unit,
     friendRequests: List<FriendRequest>,
     messageRequests: List<MessageRequest>,
     blockedUids: Set<String>,
@@ -732,7 +790,6 @@ fun NewChatBottomSheet(
     onCreateGroup: (title: String, description: String, members: List<PublicProfile>) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var search by remember { mutableStateOf("") }
     var groupMode by remember { mutableStateOf(false) }
     var groupName by remember { mutableStateOf("") }
     var groupDescription by remember { mutableStateOf("") }
@@ -751,18 +808,12 @@ fun NewChatBottomSheet(
         }
     }
 
-    val availableUsers = remember(discoverableProfiles, currentUserId, blockedUids, search) {
-        val q = search.trim().lowercase()
-        discoverableProfiles
-            .filter {
-                val uid = it.userId.ifBlank { it.id }
-                uid != currentUserId && uid !in blockedUids
-            }
-            .filter { user ->
-                q.isBlank() ||
-                    user.displayName.lowercase().contains(q) ||
-                    user.username.lowercase().contains(q)
-            }
+    val discoverableProfiles = (discoveryState as? UiState.Success)?.data.orEmpty()
+    val availableUsers = remember(discoverableProfiles, currentUserId, blockedUids) {
+        discoverableProfiles.filter {
+            val uid = it.userId.ifBlank { it.id }
+            uid != currentUserId && uid !in blockedUids
+        }
     }
 
     ModalBottomSheet(
@@ -889,37 +940,80 @@ fun NewChatBottomSheet(
 
             GlassTextField(
                 label = "Find by username or name",
-                value = search,
-                onValueChange = { search = it },
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
                 placeholder = "@username or display name",
                 tag = "new_chat_search_input"
             )
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (availableUsers.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (search.isBlank()) {
-                            "Other registered users will appear here once they sign in. You can also start Saved notes or create a group right now."
-                        } else {
-                            "No matching users found for \"$search\"."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NovaTheme.colors.textMuted
-                    )
+            when (discoveryState) {
+                is UiState.Loading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(26.dp),
+                                color = NovaTheme.colors.accentOrange,
+                                strokeWidth = 2.5.dp
+                            )
+                            Text(
+                                text = "Finding people...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NovaTheme.colors.textMuted
+                            )
+                        }
+                    }
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(260.dp)
-                ) {
-                    items(availableUsers, key = { it.userId.ifBlank { it.id } }) { user ->
+                is UiState.Error -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ErrorBanner(
+                            message = discoveryState.message,
+                            onRetry = onRetryDiscovery
+                        )
+                    }
+                }
+                is UiState.Success -> if (availableUsers.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (searchQuery.isBlank()) {
+                                "Other registered users will appear here once they sign in. You can also start Saved notes or create a group right now."
+                            } else {
+                                "No matching users found for \"$searchQuery\"."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NovaTheme.colors.textMuted
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp)
+                    ) {
+                        items(
+                            items = availableUsers,
+                            key = { it.userId.ifBlank { it.id } },
+                            contentType = { "discoverable_user" }
+                        ) { user ->
                         val otherUid = user.userId.ifBlank { user.id }
                         val selected = otherUid in selectedMemberUids
                         val rel = requestByOtherUid[otherUid]
@@ -1170,6 +1264,7 @@ fun NewChatBottomSheet(
                     }
                 }
             }
+        }
 
             if (groupMode) {
                 Spacer(modifier = Modifier.height(14.dp))

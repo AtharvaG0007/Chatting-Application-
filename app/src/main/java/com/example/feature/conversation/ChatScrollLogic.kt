@@ -104,6 +104,35 @@ object ChatScrollLogic {
         }
     }
 
+    /**
+     * Clears a pending prepend anchor when pagination finishes without increasing the
+     * visible count (e.g., failed request or end of history), avoiding stale scroll jumps.
+     */
+    fun shouldClearPendingPrepend(
+        wasLoading: Boolean,
+        isLoading: Boolean,
+        hasPendingAnchor: Boolean
+    ): Boolean = hasPendingAnchor && wasLoading && !isLoading
+
+    /**
+     * Only keep the bottom message anchored when the keyboard opens if the user was already
+     * near the bottom and the conversation has completed its initial positioning.
+     */
+    fun shouldAnchorOnImeOpen(
+        previousImeBottomPx: Int,
+        currentImeBottomPx: Int,
+        hasInitialPositioned: Boolean,
+        isNearBottom: Boolean,
+        isSearchActive: Boolean,
+        totalListItems: Int
+    ): Boolean {
+        return currentImeBottomPx > previousImeBottomPx &&
+            hasInitialPositioned &&
+            isNearBottom &&
+            !isSearchActive &&
+            totalListItems > 0
+    }
+
     fun resolveDeliveryState(
         message: ChatMessage,
         hasPendingWrites: Boolean,
