@@ -304,6 +304,22 @@ object BitmapDataUriCache {
         return "${len}_${hash}_$tail"
     }
 
+    fun getCachedOrNull(dataUri: String): androidx.compose.ui.graphics.ImageBitmap? {
+        if (dataUri.isBlank()) return null
+        val key = keyFor(dataUri)
+        synchronized(cache) {
+            return cache.get(key)
+        }
+    }
+
+    suspend fun getOrDecodeAsync(dataUri: String): androidx.compose.ui.graphics.ImageBitmap? {
+        if (dataUri.isBlank()) return null
+        getCachedOrNull(dataUri)?.let { return it }
+        return withContext(Dispatchers.Default) {
+            getOrDecode(dataUri)
+        }
+    }
+
     fun getOrDecode(dataUri: String): androidx.compose.ui.graphics.ImageBitmap? {
         if (dataUri.isBlank()) return null
         val key = keyFor(dataUri)

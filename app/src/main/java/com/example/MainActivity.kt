@@ -27,8 +27,13 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        // Defer listener startup until after the first frame so Calculator cold-start stays instant.
         // No-op if nobody is signed in; never triggers login prompts or affects offline calculator.
-        DiscreetNotificationWatcher.startIfSignedIn(applicationContext)
+        window.decorView.post {
+            if (!isFinishing && !isDestroyed) {
+                DiscreetNotificationWatcher.startIfSignedIn(applicationContext)
+            }
+        }
     }
 
     override fun onResume() {

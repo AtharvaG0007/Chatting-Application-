@@ -114,7 +114,7 @@ fun CalculatorLaunchGate(
                 onToggleSign = viewModel::onToggleSign,
                 onBackspace = viewModel::onBackspace,
                 onClear = viewModel::onClear,
-                onEquals = { viewModel.onEquals(onUnlock = { CalculatorAutoLock.unlock() }) },
+                onEquals = { viewModel.onEqualsAsync(onUnlock = { CalculatorAutoLock.unlock() }) },
                 onToggleHaptics = viewModel::toggleHaptics,
                 onSelectHistoryItem = { item -> viewModel.applyHistoryResult(item.result) },
                 onClearHistory = viewModel::clearHistory,

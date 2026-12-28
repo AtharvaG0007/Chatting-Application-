@@ -59,6 +59,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+private val CALC_ROW_TOP = listOf('7', '8', '9')
+private val CALC_ROW_MID = listOf('4', '5', '6')
+private val CALC_ROW_BOTTOM = listOf('1', '2', '3')
+
 internal object CalculatorPalette {
     val Background = Color(0xFF000000)
     val Surface = Color(0xFF141416)
@@ -322,7 +326,7 @@ fun CalculatorScreen(
                         horizontalArrangement = Arrangement.spacedBy(gap),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        listOf('7', '8', '9').forEach { digit ->
+                        CALC_ROW_TOP.forEach { digit ->
                             CalcDigitKey(digit = digit, size = keySize) {
                                 performKeyHaptic()
                                 onDigit(digit)
@@ -341,7 +345,7 @@ fun CalculatorScreen(
                         horizontalArrangement = Arrangement.spacedBy(gap),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        listOf('4', '5', '6').forEach { digit ->
+                        CALC_ROW_MID.forEach { digit ->
                             CalcDigitKey(digit = digit, size = keySize) {
                                 performKeyHaptic()
                                 onDigit(digit)
@@ -360,7 +364,7 @@ fun CalculatorScreen(
                         horizontalArrangement = Arrangement.spacedBy(gap),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        listOf('1', '2', '3').forEach { digit ->
+                        CALC_ROW_BOTTOM.forEach { digit ->
                             CalcDigitKey(digit = digit, size = keySize) {
                                 performKeyHaptic()
                                 onDigit(digit)

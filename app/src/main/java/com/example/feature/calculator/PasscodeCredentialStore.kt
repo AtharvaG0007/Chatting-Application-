@@ -136,9 +136,18 @@ class AndroidKeystorePasscodeStore(context: Context) : PasscodeStore {
     private val storageFile: File = File(appContext.noBackupFilesDir ?: appContext.filesDir, CREDENTIAL_FILE_NAME)
 
     private val lock = Any()
+    private var cachedSecretKey: SecretKey? = null
+    private var cachedHasPasscode: Boolean? = null
 
     override fun hasPasscode(): Boolean = synchronized(lock) {
-        storageFile.exists() && loadRecord() != null
+        if (!storageFile.exists()) {
+            cachedHasPasscode = false
+            return false
+        }
+        cachedHasPasscode?.let { return it }
+        val exists = loadRecord() != null
+        cachedHasPasscode = exists
+        exists
     }
 
     override fun savePasscode(passcode: CharArray): Result<Unit> = synchronized(lock) {
@@ -159,6 +168,7 @@ class AndroidKeystorePasscodeStore(context: Context) : PasscodeStore {
                 lockoutUntilEpochMs = 0L
             )
             persistRecord(record)
+            cachedHasPasscode = true
             Result.success(Unit)
         } catch (_: Exception) {
             Result.failure(IllegalStateException("Could not save code securely on this device."))
@@ -204,6 +214,7 @@ class AndroidKeystorePasscodeStore(context: Context) : PasscodeStore {
         if (storageFile.exists()) {
             storageFile.delete()
         }
+        cachedHasPasscode = false
     }
 
     override fun remainingCooldownMs(nowEpochMs: Long): Long = synchronized(lock) {
@@ -247,6 +258,7 @@ class AndroidKeystorePasscodeStore(context: Context) : PasscodeStore {
                 PasscodeCrypto.wipe(plainBytes)
             }
         } catch (_: Exception) {
+            cachedSecretKey = null
             null
         }
     }
@@ -286,9 +298,13 @@ class AndroidKeystorePasscodeStore(context: Context) : PasscodeStore {
     }
 
     private fun getOrCreateKey(): SecretKey {
+        cachedSecretKey?.let { return it }
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existing = keyStore.getKey(KEY_ALIAS, null)
-        if (existing is SecretKey) return existing
+        if (existing is SecretKey) {
+            cachedSecretKey = existing
+            return existing
+        }
 
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         val spec = KeyGenParameterSpec.Builder(
@@ -301,7 +317,7 @@ class AndroidKeystorePasscodeStore(context: Context) : PasscodeStore {
             .setRandomizedEncryptionRequired(true)
             .build()
         generator.init(spec)
-        return generator.generateKey()
+        return generator.generateKey().also { cachedSecretKey = it }
     }
 
     private companion object {

@@ -124,12 +124,18 @@ fun onGoogleSignInClicked(
                 onAuthError("Unexpected credential type returned")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+            if (com.example.BuildConfig.DEBUG) {
+                Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+            }
             onAuthCancelled()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e("Auth", "Google Sign-In failed", e)
+            if (com.example.BuildConfig.DEBUG) {
+                Log.e("Auth", "Google Sign-In failed", e)
+            } else {
+                Log.e("Auth", "Google Sign-In failed (${e::class.java.simpleName})")
+            }
             onAuthError(
                 com.example.core.firebase.friendlyUserMessage(
                     e,
@@ -151,12 +157,16 @@ fun performSignOut(
             try {
                 beforeSignOut()
             } catch (e: Exception) {
-                Log.w("Auth", "Pre-sign-out cleanup failed: ${e.message}")
+                if (com.example.BuildConfig.DEBUG) {
+                    Log.w("Auth", "Pre-sign-out cleanup failed: ${e.message}")
+                }
             }
             try {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
-                Log.w("Auth", "Failed to clear credential state: ${e.message}")
+                if (com.example.BuildConfig.DEBUG) {
+                    Log.w("Auth", "Failed to clear credential state: ${e.message}")
+                }
             } finally {
                 Firebase.auth.signOut()
                 onSignOutComplete()

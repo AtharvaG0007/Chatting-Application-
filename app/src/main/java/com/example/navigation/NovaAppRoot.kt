@@ -280,9 +280,7 @@ private fun AuthenticatedAppHost(
     val networkMonitor = remember(context) { NetworkMonitor(context.applicationContext) }
     val appProfileRepo = remember(context) {
         ProfileRepository(
-            FirebaseFirestore.getInstance(
-                context.applicationContext.getString(R.string.firestore_database_id)
-            )
+            com.example.core.firebase.NovaFirestore.getInstance(context)
         )
     }
 
@@ -335,7 +333,7 @@ private fun AuthenticatedAppHost(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) as Application
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                val db = com.example.core.firebase.NovaFirestore.getInstance(app)
                 ChatsViewModel(
                     currentUserId = currentUserId,
                     profileRepository = ProfileRepository(db),
@@ -351,7 +349,7 @@ private fun AuthenticatedAppHost(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) as Application
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                val db = com.example.core.firebase.NovaFirestore.getInstance(app)
                 UpdatesViewModel(
                     currentUserId = currentUserId,
                     repository = UpdatesRepository(db)
@@ -365,7 +363,7 @@ private fun AuthenticatedAppHost(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) as Application
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                val db = com.example.core.firebase.NovaFirestore.getInstance(app)
                 GamesViewModel(
                     currentUserId = currentUserId,
                     gameRepository = GameRepository(db)
@@ -619,7 +617,7 @@ private fun AuthenticatedAppHost(
                     factory = viewModelFactory {
                         initializer {
                             val app = checkNotNull(this[APPLICATION_KEY]) as Application
-                            val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                            val db = com.example.core.firebase.NovaFirestore.getInstance(app)
                             ChatRoomViewModel(
                                 conversationId = conversationId,
                                 currentUserId = currentUserId,
@@ -665,7 +663,7 @@ private fun AuthenticatedAppHost(
                     factory = viewModelFactory {
                         initializer {
                             val app = checkNotNull(this[APPLICATION_KEY]) as Application
-                            val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                            val db = com.example.core.firebase.NovaFirestore.getInstance(app)
                             ChatRoomViewModel(
                                 conversationId = conversationId,
                                 currentUserId = currentUserId,
@@ -781,9 +779,7 @@ private fun AuthenticatedAppHost(
                                     val targetId = conv.id
                                     pendingSnapToPickRecipient = null
                                     scope.launch {
-                                        val db = FirebaseFirestore.getInstance(
-                                            context.applicationContext.getString(R.string.firestore_database_id)
-                                        )
+                                        val db = com.example.core.firebase.NovaFirestore.getInstance(context)
                                         ChatRepository(db).sendMessage(
                                             conversation = conv,
                                             senderProfile = myProfile,

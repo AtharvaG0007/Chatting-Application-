@@ -282,7 +282,7 @@ fun MessageBubbleRow(
                                 Spacer(modifier = Modifier.height(6.dp))
                             }
                         } else if (message.mediaItems.size == 1 && !message.deleted) {
-                            val bmp = remember(message.mediaItems.first()) { decodeDataUri(message.mediaItems.first()) }
+                            val bmp = rememberDecodedDataUri(message.mediaItems.first())
                             if (bmp != null) {
                                 Image(
                                     bitmap = bmp,
@@ -553,7 +553,7 @@ fun PhotoStackView(
         val yOffsets = listOf(4.dp, (-2).dp, 0.dp)
 
         previewItems.forEachIndexed { index, dataUri ->
-            val bmp = remember(dataUri) { decodeDataUri(dataUri) }
+            val bmp = rememberDecodedDataUri(dataUri)
             val slot = if (previewItems.size == 2) index + 1 else index
             Box(
                 modifier = Modifier
@@ -592,6 +592,17 @@ fun PhotoStackView(
             }
         }
     }
+}
+
+@Composable
+fun rememberDecodedDataUri(dataUri: String): ImageBitmap? {
+    val state = androidx.compose.runtime.produceState(
+        initialValue = com.example.core.media.BitmapDataUriCache.getCachedOrNull(dataUri),
+        key1 = dataUri
+    ) {
+        value = com.example.core.media.BitmapDataUriCache.getOrDecodeAsync(dataUri)
+    }
+    return state.value
 }
 
 fun decodeDataUri(dataUri: String): ImageBitmap? =

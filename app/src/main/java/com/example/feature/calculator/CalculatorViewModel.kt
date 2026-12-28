@@ -1,10 +1,14 @@
 package com.example.feature.calculator
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 
 data class CalculatorUiState(
@@ -241,6 +245,58 @@ class CalculatorViewModel(
             rawDigitBuffer.clear()
             isPureDigitEntry = false
         }
+
+        evaluateCurrentExpression()
+    }
+
+    /**
+     * Offloads salted PBKDF2-HMAC-SHA256 verification (120,000 iterations) to
+     * Dispatchers.Default so pressing '=' never drops frames or causes ANRs on
+     * budget Android devices. Wipes candidate characters unconditionally.
+     */
+    fun onEqualsAsync(onUnlock: () -> Unit) {
+        if (_uiState.value.isError) {
+            onClear()
+            return
+        }
+
+        val shouldCheckPasscode = isPureDigitEntry &&
+            tokens.isEmpty() &&
+            rawDigitBuffer.isNotEmpty() &&
+            passcodeStore.hasPasscode()
+
+        if (!shouldCheckPasscode) {
+            rawDigitBuffer.clear()
+            isPureDigitEntry = false
+            evaluateCurrentExpression()
+            return
+        }
+
+        val candidateChars = CharArray(rawDigitBuffer.length) { rawDigitBuffer[it] }
+        rawDigitBuffer.clear()
+        isPureDigitEntry = false
+        val nowMs = clockMs()
+
+        viewModelScope.launch {
+            val verification = withContext(Dispatchers.Default) {
+                try {
+                    passcodeStore.verifyPasscode(candidateChars, nowMs)
+                } finally {
+                    PasscodeCrypto.wipe(candidateChars)
+                }
+            }
+            if (verification == PasscodeVerificationResult.MATCHED) {
+                resetInternalState()
+                publishState(activeOperator = null, justClearedError = true)
+                onUnlock()
+            } else {
+                // MISMATCH or THROTTLED: fall through silently and display the normal number
+                evaluateCurrentExpression()
+            }
+        }
+    }
+
+    private fun evaluateCurrentExpression() {
 
         if (tokens.isEmpty()) {
             val single = CalculatorEngine.parseNumber(currentInput.toString()) ?: BigDecimal.ZERO

@@ -759,7 +759,7 @@ fun ChatRoomScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     if (hasEarlierMessages) {
-                                        item(key = "load_earlier_messages") {
+                                        item(key = "load_earlier_messages", contentType = "load_more") {
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -799,7 +799,15 @@ fun ChatRoomScreen(
 
                                     itemsIndexed(
                                         displayedMessages,
-                                        key = { _, msg -> ChatScrollLogic.messageKey(msg) }
+                                        key = { _, msg -> ChatScrollLogic.messageKey(msg) },
+                                        contentType = { _, msg ->
+                                            when {
+                                                msg.deleted -> "deleted"
+                                                msg.messageType.isNotBlank() -> msg.messageType
+                                                msg.mediaItems.isNotEmpty() -> "media"
+                                                else -> "text"
+                                            }
+                                        }
                                     ) { index, message ->
                                         val prev = displayedMessages.getOrNull(index - 1)
                                         val next = displayedMessages.getOrNull(index + 1)
@@ -873,7 +881,8 @@ fun ChatRoomScreen(
                                     // Failed outgoing messages with safe idempotent retry
                                     itemsIndexed(
                                         failedList,
-                                        key = { _, item -> "failed_${item.clientMessageId}" }
+                                        key = { _, item -> "failed_${item.clientMessageId}" },
+                                        contentType = { _, _ -> "failed_message" }
                                     ) { _, failed ->
                                         val fakeMsg = ChatMessage(
                                             id = failed.clientMessageId,
@@ -1032,7 +1041,7 @@ fun ChatRoomScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         pendingMedia.forEachIndexed { idx, dataUri ->
-                            val bmp = remember(dataUri) { decodeDataUri(dataUri) }
+                            val bmp = rememberDecodedDataUri(dataUri)
                             Box(
                                 modifier = Modifier
                                     .size(68.dp)
@@ -1545,7 +1554,7 @@ fun ChatRoomScreen(
 
         // Full-Screen Ephemeral View-Once Viewer Dialog
         viewingViewOnceMsg?.let { msg ->
-            val bmp = remember(msg.mediaItems) { msg.mediaItems.firstOrNull()?.let { decodeDataUri(it) } }
+            val bmp = msg.mediaItems.firstOrNull()?.let { rememberDecodedDataUri(it) }
             Dialog(
                 onDismissRequest = { viewingViewOnceMsg = null },
                 properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1645,7 +1654,7 @@ fun ChatRoomScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items.forEach { dataUri ->
-                                val bmp = remember(dataUri) { decodeDataUri(dataUri) }
+                                val bmp = rememberDecodedDataUri(dataUri)
                                 if (bmp != null) {
                                     Image(
                                         bitmap = bmp,

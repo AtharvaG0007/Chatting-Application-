@@ -48,6 +48,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -153,9 +155,17 @@ fun NovaBackground(
         if (effectiveType == "picture") pictureWallpaperResFor(effectiveValue) else null
     }
 
-    val decodedWallpaper = remember(effectiveType, effectiveValue) {
-        if (effectiveType == "image" && effectiveValue.isNotBlank()) {
-            com.example.core.media.BitmapDataUriCache.getOrDecode(effectiveValue)
+    val decodedWallpaper by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = if (effectiveType == "image" && effectiveValue.isNotBlank()) {
+            com.example.core.media.BitmapDataUriCache.getCachedOrNull(effectiveValue)
+        } else {
+            null
+        },
+        key1 = effectiveType,
+        key2 = effectiveValue
+    ) {
+        value = if (effectiveType == "image" && effectiveValue.isNotBlank()) {
+            com.example.core.media.BitmapDataUriCache.getOrDecodeAsync(effectiveValue)
         } else {
             null
         }
@@ -168,6 +178,7 @@ fun NovaBackground(
             .fillMaxSize()
             .background(brush)
     ) {
+        val wallpaperBmp = decodedWallpaper
         if (pictureResId != null) {
             Image(
                 painter = painterResource(id = pictureResId),
@@ -180,9 +191,9 @@ fun NovaBackground(
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = clampedDim))
             )
-        } else if (decodedWallpaper != null) {
+        } else if (wallpaperBmp != null) {
             Image(
-                bitmap = decodedWallpaper,
+                bitmap = wallpaperBmp,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -439,9 +450,16 @@ fun UserAvatar(
             else -> "NC"
         }
     }
-    val bitmap = remember(avatarData) {
-        if (avatarData.isNotBlank()) {
-            com.example.core.media.BitmapDataUriCache.getOrDecode(avatarData)
+    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = if (avatarData.isNotBlank()) {
+            com.example.core.media.BitmapDataUriCache.getCachedOrNull(avatarData)
+        } else {
+            null
+        },
+        key1 = avatarData
+    ) {
+        value = if (avatarData.isNotBlank()) {
+            com.example.core.media.BitmapDataUriCache.getOrDecodeAsync(avatarData)
         } else {
             null
         }
@@ -455,9 +473,10 @@ fun UserAvatar(
                 .background(avatarBrushFor(gradientKey)),
             contentAlignment = Alignment.Center
         ) {
-            if (bitmap != null) {
+            val avatarBmp = bitmap
+            if (avatarBmp != null) {
                 Image(
-                    bitmap = bitmap,
+                    bitmap = avatarBmp,
                     contentDescription = name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

@@ -17,6 +17,7 @@ import com.example.R
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 
@@ -230,9 +231,7 @@ object DiscreetNotificationWatcher {
 
             DiscreetNotificationHelper.ensureChannel(appContext)
 
-            val db = FirebaseFirestore.getInstance(
-                appContext.getString(R.string.firestore_database_id)
-            )
+            val db = com.example.core.firebase.NovaFirestore.getInstance(appContext)
 
             privateUserReg = db.collection("users").document(uid)
                 .addSnapshotListener { snap, error ->
@@ -274,7 +273,9 @@ object DiscreetNotificationWatcher {
 
                         var updatedBanner = bannerQueue.expireTyping(nowMs)
 
-                        snap.documents.forEach { doc ->
+                        snap.documentChanges.forEach { change ->
+                            if (change.type == DocumentChange.Type.REMOVED) return@forEach
+                            val doc = change.document
                             val convId = doc.id
                             val senderId = doc.getString("lastMessageSenderId").orEmpty()
                             val senderNameRaw = doc.getString("lastMessageSenderName").orEmpty()
@@ -338,7 +339,7 @@ object DiscreetNotificationWatcher {
                                     typingUid != uid &&
                                     typingUpdatedMs > 0L &&
                                     (nowMs - typingUpdatedMs) <= 6_500L &&
-                                    typingUpdatedMs >= prevTypingMs
+                                    typingUpdatedMs > prevTypingMs
                                 ) {
                                     lastSeenTypingMs[convId] = typingUpdatedMs
                                     val isLocked = convId in lockedConversationIds

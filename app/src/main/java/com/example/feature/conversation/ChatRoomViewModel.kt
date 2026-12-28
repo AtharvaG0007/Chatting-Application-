@@ -109,9 +109,10 @@ class ChatRoomViewModel(
     private val _hasListenerError = MutableStateFlow(false)
     private val _staleTick = MutableStateFlow(0L)
 
-    // Targeted member profile cache (replaces subscribing to ALL discoverable profiles per chat)
-    private val _memberProfiles = MutableStateFlow<Map<String, PublicProfile>>(ProfileCache.snapshot())
+    // Targeted member profile cache (replaces copying all 200 cached profiles per room)
+    private val _memberProfiles = MutableStateFlow<Map<String, PublicProfile>>(emptyMap())
     private var lastFetchedMemberUids: Set<String> = emptySet()
+    private var profileFetchJob: Job? = null
 
     // Cursor pagination state for older message history
     private val _olderMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
@@ -147,7 +148,8 @@ class ChatRoomViewModel(
         val memberUids = conv?.memberUids?.toSet().orEmpty()
         if (memberUids.isNotEmpty() && memberUids != lastFetchedMemberUids) {
             lastFetchedMemberUids = memberUids
-            viewModelScope.launch {
+            profileFetchJob?.cancel()
+            profileFetchJob = viewModelScope.launch {
                 val resolved = profileRepository.fetchMissingProfiles(memberUids)
                 if (resolved.isNotEmpty()) {
                     _memberProfiles.value = _memberProfiles.value + resolved
@@ -185,20 +187,29 @@ class ChatRoomViewModel(
         )
     }
 
+    private val roomBookmarkIdsFlow = chatRepository.observeBookmarks(currentUserId)
+        .map { bookmarks ->
+            bookmarks
+                .filter { it.conversationId == conversationId }
+                .map { it.messageId }
+                .toSet()
+        }
+        .distinctUntilChanged()
+
+    private val isRoomLockedFlow = localPrefsStore.lockedChatIdsFlow
+        .map { conversationId in it }
+        .distinctUntilChanged()
+
     // Typing participants intentionally live OUTSIDE uiState so typing heartbeats
     // never force the entire message list to recompose.
     val uiState: StateFlow<UiState<ChatRoomSnapshot>> = combine(
         baseCombine,
-        chatRepository.observeBookmarks(currentUserId),
-        localPrefsStore.lockedChatIdsFlow
-    ) { base, bookmarks, lockedIds ->
-        val bmIds = bookmarks
-            .filter { it.conversationId == conversationId }
-            .map { it.messageId }
-            .toSet()
+        roomBookmarkIdsFlow,
+        isRoomLockedFlow
+    ) { base, bmIds, isLocked ->
         base.copy(
             bookmarkedMessageIds = bmIds,
-            isLocked = conversationId in lockedIds
+            isLocked = isLocked
         )
     }
         .map<ChatRoomSnapshot, UiState<ChatRoomSnapshot>> { UiState.Success(it) }
@@ -232,15 +243,21 @@ class ChatRoomViewModel(
                 initialValue = emptyList()
             )
 
+    private val typingFallbacksFlow = uiState
+        .map { state ->
+            val snap = (state as? UiState.Success)?.data
+            val avatarFallbacks = snap?.profilesById?.mapValues { it.value.avatarConfig }.orEmpty()
+            val nameFallbacks = snap?.profilesById?.mapValues { it.value.displayName }.orEmpty() +
+                snap?.conversation?.memberNames.orEmpty()
+            avatarFallbacks to nameFallbacks
+        }
+        .distinctUntilChanged()
+
     val activeTypers: StateFlow<TypingDisplayState> = combine(
         typingStream,
-        uiState,
+        typingFallbacksFlow,
         _staleTick
-    ) { participants, state, _ ->
-        val snap = (state as? UiState.Success)?.data
-        val avatarFallbacks = snap?.profilesById?.mapValues { it.value.avatarConfig }.orEmpty()
-        val nameFallbacks = snap?.profilesById?.mapValues { it.value.displayName }.orEmpty() +
-            snap?.conversation?.memberNames.orEmpty()
+    ) { participants, (avatarFallbacks, nameFallbacks), _ ->
         TypingPresenceHelper.resolveDisplayState(
             participants = participants,
             currentUserId = currentUserId,
