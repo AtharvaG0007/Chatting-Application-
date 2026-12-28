@@ -73,7 +73,6 @@ import com.example.core.security.LocalPrefsStore
 import com.example.data.model.PublicProfile
 import com.example.data.model.UiState
 import com.example.data.repository.ChatRepository
-import com.example.data.repository.GameRepository
 import com.example.data.repository.ProfileCache
 import com.example.data.repository.ProfileRepository
 import com.example.data.repository.UpdatesRepository
@@ -81,8 +80,6 @@ import com.example.feature.auth.IntroScreen
 import com.example.feature.auth.LoginScreen
 import com.example.feature.auth.RegisterScreen
 import com.example.feature.auth.SplashIntroScreen
-import com.example.feature.avatar.SnapAvatarConfig
-import com.example.feature.avatar.SnapAvatarStudioSheet
 import com.example.feature.calculator.CalculatorAutoLock
 import com.example.feature.camera.CameraCaptureScreen
 import com.example.feature.camera.CapturedSnapPayload
@@ -91,9 +88,6 @@ import com.example.feature.chats.ChatsViewModel
 import com.example.feature.chats.NewChatBottomSheet
 import com.example.feature.conversation.ChatRoomScreen
 import com.example.feature.conversation.ChatRoomViewModel
-import com.example.feature.games.GameArenaRoute
-import com.example.feature.games.GamesHubScreen
-import com.example.feature.games.GamesViewModel
 import com.example.feature.profile.ContactProfileScreen
 import com.example.feature.profile.MyProfileScreen
 import com.example.feature.updates.UpdatesViewModel
@@ -114,8 +108,6 @@ private const val ROUTE_HOME = "home"
 private const val ROUTE_CHAT = "chat/{conversationId}"
 private const val ROUTE_CONTACT_PROFILE = "contact_profile/{conversationId}"
 private const val ROUTE_CAMERA = "camera/{conversationId}"
-private const val ROUTE_GAME = "game/{gameId}"
-private const val ROUTE_BOT_GAME = "bot_game/{gameType}"
 
 @Composable
 fun NovaAppRoot() {
@@ -358,25 +350,8 @@ private fun AuthenticatedAppHost(
         }
     )
 
-    val gamesViewModel: GamesViewModel = viewModel(
-        key = "games_$currentUserId",
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY]) as Application
-                val db = com.example.core.firebase.NovaFirestore.getInstance(app)
-                GamesViewModel(
-                    currentUserId = currentUserId,
-                    gameRepository = GameRepository(db)
-                )
-            }
-        }
-    )
-
     val chatsState by chatsViewModel.uiState.collectAsStateWithLifecycle()
     val chatsMessage by chatsViewModel.actionMessage.collectAsStateWithLifecycle()
-    val gamesHubState by gamesViewModel.hubState.collectAsStateWithLifecycle()
-    val gamesNotice by gamesViewModel.notice.collectAsStateWithLifecycle()
-    val creatingGame by gamesViewModel.creating.collectAsStateWithLifecycle()
     var lastSnackbarIsError by remember { mutableStateOf(false) }
 
     LaunchedEffect(chatsMessage) {
@@ -388,18 +363,8 @@ private fun AuthenticatedAppHost(
         }
     }
 
-    LaunchedEffect(gamesNotice) {
-        val notice = gamesNotice
-        if (notice != null && notice.message.isNotBlank()) {
-            lastSnackbarIsError = notice.isError
-            snackbarHostState.showSnackbar(notice.message)
-            gamesViewModel.clearNotice()
-        }
-    }
-
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.Chats) }
     var showNewChatSheet by remember { mutableStateOf(false) }
-    var showQuickAvatarStudio by remember { mutableStateOf(false) }
     var capturedSnapForChat by remember { mutableStateOf<Pair<String, CapturedSnapPayload>?>(null) }
     var pendingSnapToPickRecipient by remember { mutableStateOf<CapturedSnapPayload?>(null) }
 
@@ -519,47 +484,6 @@ private fun AuthenticatedAppHost(
                                             )
                                         },
                                         onCancel = { selectedTab = MainTab.Chats }
-                                    )
-                                }
-                                MainTab.Games -> {
-                                    val blockedSet = snapshot?.blockedUsers?.map { it.blockedUid }?.toSet().orEmpty()
-                                    val friendProfiles = snapshot?.profilesById?.values
-                                        ?.filter { it.userId != currentUserId && it.userId !in blockedSet }
-                                        .orEmpty()
-                                    GamesHubScreen(
-                                        currentUserId = currentUserId,
-                                        myProfile = snapshot?.myProfile,
-                                        friends = friendProfiles,
-                                        hubState = gamesHubState,
-                                        creatingInvite = creatingGame,
-                                        onPlayBot = { gameType ->
-                                            navController.navigate("bot_game/${gameType.key}")
-                                        },
-                                        onChallengeFriend = { gameType, friend ->
-                                            gamesViewModel.sendGameInvite(
-                                                gameType = gameType,
-                                                hostProfile = myProfile,
-                                                friendProfile = friend,
-                                                onCreated = { gameId ->
-                                                    navController.navigate("game/$gameId")
-                                                }
-                                            )
-                                        },
-                                        onOpenMatch = { gameId ->
-                                            navController.navigate("game/$gameId")
-                                        },
-                                        onAcceptInvite = { invite ->
-                                            gamesViewModel.acceptInvite(
-                                                match = invite,
-                                                myAvatarConfig = myProfile.avatarConfig.ifBlank { null },
-                                                onAccepted = { gameId ->
-                                                    navController.navigate("game/$gameId")
-                                                }
-                                            )
-                                        },
-                                        onDeclineInvite = gamesViewModel::declineInvite,
-                                        onOpenAvatarStudio = { showQuickAvatarStudio = true },
-                                        contentBottomPadding = PaddingValues(bottom = 112.dp)
                                     )
                                 }
                                 MainTab.Profile -> {
@@ -704,50 +628,6 @@ private fun AuthenticatedAppHost(
                     onCancel = { navController.popBackStack() }
                 )
             }
-
-            composable(
-                route = ROUTE_GAME,
-                arguments = listOf(navArgument("gameId") { type = NavType.StringType })
-            ) { backStackEntry ->
-                val gameId = backStackEntry.arguments?.getString("gameId") ?: return@composable
-                GameArenaRoute(
-                    currentUserId = currentUserId,
-                    myName = myProfile.displayName,
-                    myAvatarEncoded = myProfile.avatarConfig,
-                    gamesViewModel = gamesViewModel,
-                    onlineGameId = gameId,
-                    onBack = { navController.popBackStack() }
-                )
-            }
-
-            composable(
-                route = ROUTE_BOT_GAME,
-                arguments = listOf(navArgument("gameType") { type = NavType.StringType })
-            ) { backStackEntry ->
-                val gameTypeKey = backStackEntry.arguments?.getString("gameType") ?: "tic_tac_toe"
-                GameArenaRoute(
-                    currentUserId = currentUserId,
-                    myName = myProfile.displayName,
-                    myAvatarEncoded = myProfile.avatarConfig,
-                    gamesViewModel = gamesViewModel,
-                    botGameTypeKey = gameTypeKey,
-                    onBack = { navController.popBackStack() }
-                )
-            }
-        }
-
-        if (showQuickAvatarStudio) {
-            val currentCfg = remember(myProfile.avatarConfig, currentUserId) {
-                SnapAvatarConfig.decode(myProfile.avatarConfig, currentUserId)
-            }
-            SnapAvatarStudioSheet(
-                initialConfig = currentCfg,
-                initiallyUseAsPhoto = myProfile.avatarData.isBlank(),
-                onSaveAvatar = { cfg, useAsPhoto, rendered ->
-                    chatsViewModel.updateAvatar(cfg, useAsPhoto, rendered)
-                },
-                onDismiss = { showQuickAvatarStudio = false }
-            )
         }
 
         // Send Snap to Chat Picker Sheet (when snapping from main Camera tab)

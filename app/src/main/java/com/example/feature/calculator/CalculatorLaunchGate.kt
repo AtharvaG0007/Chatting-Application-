@@ -79,7 +79,7 @@ object CalculatorAutoLock {
 /**
  * In-memory launch gate ensuring every launch and every return from background
  * displays only the offline Calculator. The wrapped [privateContent] (messaging &
- * games app) is NOT composed until the exact configured numeric passcode is entered
+ * messaging app) is NOT composed until the exact configured numeric passcode is entered
  * directly and confirmed with '='.
  */
 @Composable

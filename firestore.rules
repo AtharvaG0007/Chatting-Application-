@@ -359,34 +359,6 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
-    function isValidGameMatch(data) {
-      return data.keys().hasAll(['gameType', 'status', 'hostUid', 'guestUid', 'participantUids', 'hostName', 'guestName', 'currentTurnUid', 'winnerUid', 'round', 'hostScore', 'guestScore', 'stateJson', 'createdAt', 'updatedAt']) &&
-             data.keys().hasOnly(['gameType', 'status', 'hostUid', 'guestUid', 'participantUids', 'hostName', 'guestName', 'hostAvatarConfig', 'guestAvatarConfig', 'hostGradient', 'guestGradient', 'currentTurnUid', 'winnerUid', 'round', 'hostScore', 'guestScore', 'stateJson', 'revision', 'createdAt', 'updatedAt']) &&
-             data.gameType in ['tug_of_war', 'avatar_throw', 'chess', 'checkers', 'connect_four', 'tic_tac_toe', 'rps', 'reaction_duel', 'memory_match', 'penalty_shootout'] &&
-             data.status in ['invited', 'active', 'finished', 'declined'] &&
-             isValidId(data.hostUid) &&
-             isValidId(data.guestUid) &&
-             data.hostUid != data.guestUid &&
-             isValidStringList(data.participantUids, 2, 2) &&
-             data.hostUid in data.participantUids &&
-             data.guestUid in data.participantUids &&
-             isValidString(data.hostName, 1, 60) &&
-             isValidString(data.guestName, 1, 60) &&
-             (!('hostAvatarConfig' in data) || isValidString(data.hostAvatarConfig, 0, 160)) &&
-             (!('guestAvatarConfig' in data) || isValidString(data.guestAvatarConfig, 0, 160)) &&
-             (!('hostGradient' in data) || isValidString(data.hostGradient, 0, 30)) &&
-             (!('guestGradient' in data) || isValidString(data.guestGradient, 0, 30)) &&
-             isValidString(data.currentTurnUid, 0, 128) &&
-             isValidString(data.winnerUid, 0, 128) &&
-             data.round is int && data.round >= 1 && data.round <= 50 &&
-             data.hostScore is int && data.hostScore >= 0 && data.hostScore <= 10000 &&
-             data.guestScore is int && data.guestScore >= 0 && data.guestScore <= 10000 &&
-             isValidString(data.stateJson, 0, 8000) &&
-             (!('revision' in data) || (data.revision is int && data.revision >= 0 && data.revision <= 1000000)) &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
-    }
-
     // --- COLLECTION RULES ---
 
     // 1. Public profiles (no PII; discoverability enforced on list)
@@ -787,42 +759,6 @@ service cloud.firestore {
                        isValidReport(incoming()) &&
                        incoming().reporterId == request.auth.uid;
       allow update, delete: if false;
-    }
-
-    // 7. Real-Time 2-Player Games (participant-isolated)
-    match /games/{gameId} {
-      allow get: if isSignedIn() && isValidId(gameId) &&
-                    resource != null && request.auth.uid in existing().participantUids;
-      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
-      allow create: if isSignedIn() &&
-                       isValidId(gameId) &&
-                       isValidGameMatch(incoming()) &&
-                       incoming().hostUid == request.auth.uid &&
-                       incoming().status == 'invited';
-      allow update: if isSignedIn() &&
-                       isValidId(gameId) &&
-                       isValidGameMatch(incoming()) &&
-                       request.auth.uid in existing().participantUids &&
-                       incoming().gameType == existing().gameType &&
-                       incoming().hostUid == existing().hostUid &&
-                       incoming().guestUid == existing().guestUid &&
-                       incoming().participantUids == existing().participantUids &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'status', 'hostAvatarConfig', 'guestAvatarConfig',
-                         'currentTurnUid', 'winnerUid', 'round',
-                         'hostScore', 'guestScore', 'stateJson', 'revision', 'updatedAt'
-                       ]) &&
-                       (
-                         !incoming().diff(existing()).affectedKeys().hasAny([
-                           'status', 'currentTurnUid', 'winnerUid', 'round',
-                           'hostScore', 'guestScore', 'stateJson'
-                         ]) ||
-                         !('revision' in existing()) ||
-                         ('revision' in incoming() && incoming().revision is int && incoming().revision > existing().revision)
-                       );
-      allow delete: if isSignedIn() && isValidId(gameId) &&
-                       resource != null && request.auth.uid in existing().participantUids;
     }
   }
 }

@@ -93,6 +93,7 @@ test("1. Unauthenticated users denied across all collections and removed /calls 
   await assertFails(unauth.collection("message_requests").where("participantUids", "array-contains", ALICE_UID).get());
   await assertFails(unauth.collection("status_updates").where("audienceUids", "array-contains", ALICE_UID).get());
   await assertFails(unauth.collection("games").where("participantUids", "array-contains", ALICE_UID).get());
+  await assertFails(alice.collection("games").doc("legacy_game_1").get());
   await assertFails(alice.collection("calls").doc("call_1").get());
 });
 
@@ -719,74 +720,27 @@ test("8. Multi-device presence_sessions & strict server-timestamp heartbeat enfo
   );
 });
 
-test("9. Games: participant isolation, monotonic revision enforcement, and outsider denial", async () => {
+test("9. Removed /games collection: all reads and writes denied for all users", async () => {
   const unauth = testEnv.unauthenticatedContext().firestore();
   const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bob = testEnv.authenticatedContext(BOB_UID).firestore();
-  const charlie = testEnv.authenticatedContext(CHARLIE_UID).firestore();
   const ts = pastDate(10000);
 
-  await assertSucceeds(
-    alice.collection("games").doc("game_tug_1").set({
-      gameType: "tug_of_war",
-      status: "invited",
+  await assertFails(unauth.collection("games").doc("removed_1").get());
+  await assertFails(alice.collection("games").doc("removed_1").get());
+  await assertFails(alice.collection("games").where("participantUids", "array-contains", ALICE_UID).get());
+  await assertFails(
+    alice.collection("games").doc("removed_1").set({
       hostUid: ALICE_UID,
       guestUid: BOB_UID,
       participantUids: [ALICE_UID, BOB_UID],
-      hostName: "Alice",
-      guestName: "Bob",
-      currentTurnUid: ALICE_UID,
-      winnerUid: "",
-      round: 1,
-      hostScore: 0,
-      guestScore: 0,
-      stateJson: "{\"hp\":\"0\",\"gp\":\"0\",\"st\":\"0\",\"w\":\"\"}",
-      revision: 0,
+      status: "invited",
       createdAt: ts,
       updatedAt: ts,
     })
   );
-
-  await assertFails(unauth.collection("games").doc("game_tug_1").get());
-  await assertFails(charlie.collection("games").doc("game_tug_1").get());
-  await assertFails(
-    charlie.collection("games").doc("game_tug_1").update({
-      status: "active",
-      revision: 1,
-      updatedAt: serverTs(),
-    })
-  );
-
-  // Monotonic revision increment succeeds
-  await assertSucceeds(
-    bob.collection("games").doc("game_tug_1").update({
-      status: "active",
-      guestScore: 3,
-      revision: 1,
-      stateJson: "{\"hp\":\"0\",\"gp\":\"3\",\"st\":\"0\",\"w\":\"\"}",
-      updatedAt: serverTs(),
-    })
-  );
-
-  // Stale / rolled-back revision is REJECTED
-  await assertFails(
-    alice.collection("games").doc("game_tug_1").update({
-      hostScore: 2,
-      revision: 1,
-      updatedAt: serverTs(),
-    })
-  );
-
-  // Immutable hostUid change rejected
-  await assertFails(
-    bob.collection("games").doc("game_tug_1").update({
-      hostUid: BOB_UID,
-      revision: 2,
-      updatedAt: serverTs(),
-    })
-  );
-
-  await assertSucceeds(alice.collection("games").doc("game_tug_1").delete());
+  await assertFails(bob.collection("games").doc("removed_1").update({ status: "active" }));
+  await assertFails(alice.collection("games").doc("removed_1").delete());
 });
 
 test("10. Status updates: self-only viewedByUids append and audience isolation", async () => {

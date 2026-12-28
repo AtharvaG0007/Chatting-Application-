@@ -4,9 +4,7 @@ import com.example.core.firebase.PresenceHelper
 import com.example.core.firebase.PresenceSessionResolver
 import com.example.core.notifications.DiscreetNotificationDecision
 import com.example.data.model.ChatMessage
-import com.example.data.model.GameMatch
 import com.example.feature.conversation.ChatScrollLogic
-import com.example.feature.games.TugOfWarEngine
 import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -89,16 +87,5 @@ class SecurityAndReliabilityRegressionTest {
 
         val merged = ChatScrollLogic.mergeMessagePages(older = listOf(mC, mA), live = listOf(mB))
         assertEquals(listOf("msg_a", "msg_b", "msg_c"), merged.map { it.id })
-    }
-
-    @Test
-    fun tugOfWarDeltaMerge_preservesConcurrentHostAndGuestPulls() {
-        val initial = TugOfWarEngine.initialState(nowMs = 100L)
-        val afterHost = TugOfWarEngine.addPulls(initial, isHost = true, delta = 4)
-        val afterGuest = TugOfWarEngine.addPulls(afterHost, isHost = false, delta = 3)
-        assertEquals(4, afterGuest.hostPulls)
-        assertEquals(3, afterGuest.guestPulls)
-        assertEquals("", afterGuest.winner)
-        assertEquals(0L, GameMatch().revision)
     }
 }

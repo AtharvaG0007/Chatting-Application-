@@ -85,7 +85,7 @@ fun SnapAvatarStudioSheet(
                         color = NovaTheme.colors.textPrimary
                     )
                     Text(
-                        text = "Customize your cartoon character for games & profile",
+                        text = "Customize your cartoon character for typing & profile",
                         style = MaterialTheme.typography.labelMedium,
                         color = NovaTheme.colors.textMuted
                     )
@@ -291,7 +291,7 @@ fun SnapAvatarStudioSheet(
             Spacer(modifier = Modifier.height(16.dp))
 
             PrimaryButton(
-                text = if (useAsProfilePhoto) "Save & set as profile photo" else "Save avatar for games",
+                text = if (useAsProfilePhoto) "Save & set as profile photo" else "Save avatar",
                 onClick = {
                     val dataUri = if (useAsProfilePhoto) {
                         SnapAvatarRenderer.renderToDataUri(draft, 256)

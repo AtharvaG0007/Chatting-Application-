@@ -24,8 +24,8 @@ import androidx.compose.ui.unit.dp
 import java.io.ByteArrayOutputStream
 
 /**
- * Pure Android Canvas renderer used identically inside Compose previews, animated game
- * scenes (Tug of War, Avatar Throw, Penalty Shootout), AND PNG export for profile photos!
+ * Pure Android Canvas renderer used identically inside Compose previews, bottom-peeking
+ * typing avatars, AND PNG export for profile photos.
  */
 object SnapAvatarRenderer {
 

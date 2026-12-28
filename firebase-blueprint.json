@@ -221,34 +221,6 @@
       },
       "required": ["reporterId", "targetType", "targetId", "reason", "createdAt"]
     },
-    "GameMatch": {
-      "title": "GameMatch",
-      "description": "Real-time 2-player game session shared strictly between host and guest.",
-      "type": "object",
-      "properties": {
-        "gameType": { "type": "string", "enum": ["tug_of_war", "avatar_throw", "chess", "checkers", "connect_four", "tic_tac_toe", "rps", "reaction_duel", "memory_match", "penalty_shootout"] },
-        "status": { "type": "string", "enum": ["invited", "active", "finished", "declined"] },
-        "hostUid": { "type": "string" },
-        "guestUid": { "type": "string" },
-        "participantUids": { "type": "array" },
-        "hostName": { "type": "string" },
-        "guestName": { "type": "string" },
-        "hostAvatarConfig": { "type": "string" },
-        "guestAvatarConfig": { "type": "string" },
-        "hostGradient": { "type": "string" },
-        "guestGradient": { "type": "string" },
-        "currentTurnUid": { "type": "string" },
-        "winnerUid": { "type": "string" },
-        "round": { "type": "integer" },
-        "hostScore": { "type": "integer" },
-        "guestScore": { "type": "integer" },
-        "stateJson": { "type": "string" },
-        "revision": { "type": "integer", "description": "Monotonic server-side revision counter for conflict-safe sync." },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["gameType", "status", "hostUid", "guestUid", "participantUids", "hostName", "guestName", "currentTurnUid", "winnerUid", "round", "hostScore", "guestScore", "stateJson", "createdAt", "updatedAt"]
-    },
     "PresenceSession": {
       "title": "PresenceSession",
       "description": "Independent per-device foreground session lease for accurate multi-device presence.",
@@ -346,10 +318,6 @@
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/ModerationReport" },
       "description": "Moderation reports."
-    },
-    "/games/{gameId}": {
-      "schema": { "$ref": "#/entities/GameMatch" },
-      "description": "Real-time 2-player games with strict participant isolation."
     }
   }
 }

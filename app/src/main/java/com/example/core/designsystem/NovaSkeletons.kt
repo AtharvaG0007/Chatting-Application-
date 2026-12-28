@@ -169,39 +169,3 @@ fun MessageListSkeleton(
         }
     }
 }
-
-@Composable
-fun GamesHubSkeleton(
-    modifier: Modifier = Modifier
-) {
-    val tint = rememberSkeletonBrushColor()
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = 18.dp)
-            .testTag("games_loading_skeleton"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        repeat(2) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                repeat(2) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(142.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(tint)
-                            .border(
-                                width = 0.5.dp,
-                                color = NovaTheme.colors.glassBorder.copy(alpha = 0.4f),
-                                shape = RoundedCornerShape(22.dp)
-                            )
-                    )
-                }
-            }
-        }
-    }
-}

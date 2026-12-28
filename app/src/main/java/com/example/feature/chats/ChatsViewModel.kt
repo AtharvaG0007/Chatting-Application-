@@ -533,7 +533,7 @@ class ChatsViewModel(
             val res = profileRepository.updateAvatarConfig(encoded, avatarPhoto)
             res.onSuccess {
                 _actionMessage.value = AppNotice(
-                    if (useAsProfilePhoto) "Avatar updated & set as profile photo" else "Game avatar saved"
+                    if (useAsProfilePhoto) "Avatar updated & set as profile photo" else "Avatar saved"
                 )
             }.onFailure {
                 _actionMessage.value = AppNotice(friendlyUserMessage(it, "Couldn't save your avatar. Please try again."), isError = true)

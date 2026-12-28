@@ -6,7 +6,7 @@ import kotlin.random.Random
 /**
  * Compact, serializable recipe for a Snapchat-style customizable cartoon avatar.
  * Serialized format: "v1:<skin>,<hairStyle>,<hairColor>,<eyes>,<brows>,<mouth>,<glasses>,<hat>,<outfit>,<backdrop>"
- * Always stays under ~35 chars for zero-overhead Firestore storage inside profiles and games.
+ * Always stays under ~35 chars for zero-overhead Firestore storage inside profiles and typing states.
  */
 data class SnapAvatarConfig(
     val skinIndex: Int = 2,

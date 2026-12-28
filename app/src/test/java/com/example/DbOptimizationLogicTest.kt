@@ -3,7 +3,6 @@ package com.example
 import com.example.data.model.ChatMessage
 import com.example.data.model.PublicProfile
 import com.example.data.repository.ChatRepository
-import com.example.data.repository.GameRepository
 import com.example.data.repository.ProfileCache
 import com.example.data.repository.ProfileRepository
 import com.example.data.repository.UpdatesRepository
@@ -89,7 +88,6 @@ class DbOptimizationLogicTest {
         assertEquals(100, ChatRepository.BOOKMARKS_LIMIT)
         assertEquals(60, ProfileRepository.DISCOVERABLE_PROFILES_LIMIT)
         assertEquals(60, ProfileRepository.FRIEND_REQUESTS_LIMIT)
-        assertEquals(40, GameRepository.GAMES_LIMIT)
         assertEquals(40, UpdatesRepository.UPDATES_LIMIT)
     }
 }

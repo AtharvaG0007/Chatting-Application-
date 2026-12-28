@@ -31,7 +31,6 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.PhotoCamera
-import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircleOutline
@@ -679,7 +678,6 @@ fun ToggleRow(
 enum class MainTab(val label: String, val icon: ImageVector) {
     Chats("Chats", Icons.Outlined.ChatBubbleOutline),
     Camera("Camera", Icons.Outlined.PhotoCamera),
-    Games("Games", Icons.Outlined.SportsEsports),
     Profile("Profile", Icons.Outlined.PersonOutline)
 }
 
@@ -698,7 +696,7 @@ fun FloatingNavBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Left rounded dark pill containing the 4 tabs (matching Page 4 exactly)
+        // Left rounded dark pill containing the 3 tabs
         Row(
             modifier = Modifier
                 .weight(1f)
